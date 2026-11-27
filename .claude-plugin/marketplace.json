@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "cloudcruise",
-      "source": "./",
+      "source": "./plugin",
       "description": "Build, edit, and debug CloudCruise browser automation workflows from your coding agent.",
       "category": "automation",
       "keywords": ["browser-automation", "rpa", "self-healing", "healthcare", "payer-portal", "ehr"]

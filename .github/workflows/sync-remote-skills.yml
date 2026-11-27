@@ -34,13 +34,15 @@ jobs:
 
       - run: node scripts/sync-remote-skills.mjs
 
+      - run: node scripts/build-plugin.mjs
+
       - name: Commit the synced skills
         run: |
-          if git diff --quiet -- skills; then
+          if [ -z "$(git status --porcelain -- skills plugin)" ]; then
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add skills
+          git add skills plugin
           git commit -m "chore(skills): sync remote skills from docs.cloudcruise.com"
           git push origin HEAD:main

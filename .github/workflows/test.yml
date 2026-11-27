@@ -20,6 +20,9 @@ jobs:
 
       - run: npm test
 
+      - name: Generated plugin matches its sources
+        run: node scripts/build-plugin.mjs --check
+
       - name: Pack both packages
         run: |
           npm pack --dry-run -w @cloudcruise/strata
