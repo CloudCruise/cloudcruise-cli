@@ -3,8 +3,16 @@
     "url": "https://mcp.cloudcruise.com/mcp",
     "auth": {
       "type": "oauth",
-      "client": { "mode": "provided", "clientId": "" },
-      "baseScopes": ["openid", "email", "offline_access"]
+      "client": {
+        "mode": "provided",
+        "clientId": "676f9acf-f62b-4873-86ee-1f0e3dfd00e9",
+        "tokenEndpointAuthMethod": "none"
+      },
+      "baseScopes": [
+        "openid",
+        "email",
+        "offline_access"
+      ]
     }
   },
   "extensions": {

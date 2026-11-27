@@ -35,7 +35,7 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
       title: "Build a workflow",
       description: `Send a message to the CloudCruise workflow builder agent, starting a new builder conversation or continuing one, or answer its question. The builder works in a live browser and edits the workflow. Returns the conversation_id and a handle; to follow the turn, use observe, which returns the workflow_id once the builder has saved the workflow. ${STOP} ${END}`,
       inputSchema: input,
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       _meta: { "anthropic/alwaysLoad": true }
     },
     async (args, ctx) => {
