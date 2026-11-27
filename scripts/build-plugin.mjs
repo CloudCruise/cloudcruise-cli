@@ -9,15 +9,20 @@ const pluginDir = join(root, "plugin")
 const outDir = join(root, "out")
 const args = process.argv.slice(2)
 
-const manifest = JSON.parse(readFileSync(join(root, ".claude-plugin", "plugin.json"), "utf8"))
-const openai = JSON.parse(readFileSync(join(root, "plugin-src", "openai.json"), "utf8"))
+const read = (...p) => JSON.parse(readFileSync(join(root, ...p), "utf8"))
+const rootManifest = read(".claude-plugin", "plugin.json")
+const source = read("plugin-src", "manifest.json")
+const openai = read("plugin-src", "openai.json")
 
-function copySkills(dest) {
-  mkdirSync(join(dest, "skills"), { recursive: true })
-  for (const entry of readdirSync(join(root, "skills"))) {
-    if (entry === "_shared" || entry === "README.md") continue
-    execFileSync("cp", ["-RL", join(root, "skills", entry), join(dest, "skills", entry)])
-  }
+const manifest = {
+  name: rootManifest.name,
+  version: rootManifest.version,
+  description: source.description,
+  author: rootManifest.author,
+  homepage: rootManifest.homepage,
+  repository: rootManifest.repository,
+  license: rootManifest.license,
+  keywords: source.keywords
 }
 
 function walk(dir) {
@@ -28,65 +33,55 @@ function walk(dir) {
   })
 }
 
-function verify(dest) {
-  const files = walk(dest)
-  for (const skill of readdirSync(join(dest, "skills"))) {
-    if (!existsSync(join(dest, "skills", skill, "SKILL.md"))) throw new Error(`skills/${skill} has no SKILL.md`)
-  }
-  return files
-}
-
 function writeJson(path, value) {
   writeFileSync(path, JSON.stringify(value, null, 2) + "\n")
 }
 
 function buildClaude(dest) {
   mkdirSync(join(dest, ".claude-plugin"), { recursive: true })
-  writeJson(join(dest, ".claude-plugin", "plugin.json"), { ...manifest, icon: "./icon.svg" })
+  writeJson(join(dest, ".claude-plugin", "plugin.json"), { ...manifest, icon: "./icon.svg", privacyPolicyUrl: openai.extensions["com.openai"].interface.privacyPolicyURL })
+  writeJson(join(dest, ".mcp.json"), {
+    mcpServers: { cloudcruise: { type: "http", url: source.mcp.url, oauth: source.mcp.claudeCode } }
+  })
   cpSync(join(root, "assets", "icon.svg"), join(dest, "icon.svg"))
   cpSync(join(root, "plugin-src", "README.md"), join(dest, "README.md"))
   cpSync(join(root, "LICENSE"), join(dest, "LICENSE"))
-  copySkills(dest)
-  return verify(dest)
-}
-
-function openaiGaps() {
-  const gaps = []
-  if (!openai.mcp.auth.client.clientId) gaps.push("plugin-src/openai.json mcp.auth.client.clientId (prod ChatGPT OAuth client)")
-  if (!openai.extensions["com.openai"].review.demo_recording_url) gaps.push("review.demo_recording_url (demo video)")
-  const short = openai.extensions["com.openai"].interface.shortDescription
-  if (short.length > 30) gaps.push(`interface.shortDescription is ${short.length} characters, limit 30`)
-  return gaps
+  return walk(dest)
 }
 
 function buildOpenai(dest) {
-  const { displayName, icon, ...portable } = manifest
   writeJson(join(dest, "plugin.json"), {
     $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-    ...portable,
+    ...manifest,
     extensions: openai.extensions
   })
-  const { url, auth } = openai.mcp
   writeJson(join(dest, "mcp.json"), {
     $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
     mcpServers: {
-      cloudcruise: { type: "streamable-http", url, extensions: { "com.openai": { auth } } }
+      cloudcruise: { type: "streamable-http", url: source.mcp.url, extensions: { "com.openai": { auth: openai.mcp.auth } } }
     }
   })
   mkdirSync(join(dest, "assets"))
   cpSync(join(root, "assets", "logo-512.png"), join(dest, "assets", "logo.png"))
-  copySkills(dest)
-  return verify(dest)
+  return walk(dest)
+}
+
+function openaiGaps() {
+  const gaps = []
+  const meta = openai.extensions["com.openai"]
+  if (!openai.mcp.auth.client.clientId) gaps.push("plugin-src/openai.json mcp.auth.client.clientId")
+  if (!meta.review.demo_recording_url) gaps.push("review.demo_recording_url (demo video)")
+  if (meta.interface.shortDescription.length > 30) gaps.push("interface.shortDescription is over 30 characters")
+  return gaps
 }
 
 function diff(expected, actual) {
   const list = (dir) => (existsSync(dir) ? walk(dir).map((p) => relative(dir, p)).sort() : [])
   const a = list(expected)
   const b = list(actual)
-  const changed = [...new Set([...a, ...b])].filter(
+  return [...new Set([...a, ...b])].filter(
     (f) => !a.includes(f) || !b.includes(f) || !readFileSync(join(expected, f)).equals(readFileSync(join(actual, f)))
   )
-  return changed
 }
 
 if (args.includes("--check")) {
@@ -94,7 +89,7 @@ if (args.includes("--check")) {
   buildClaude(tmp)
   const changed = diff(tmp, pluginDir)
   if (changed.length) {
-    console.error(`plugin/ is out of date (${changed.join(", ")}). Run: node scripts/build-plugin.mjs`)
+    console.error(`plugin/ is out of date (${changed.join(", ")}). Run: npm run build:plugin`)
     process.exit(1)
   }
   console.log("plugin/ is up to date")

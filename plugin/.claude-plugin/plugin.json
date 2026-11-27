@@ -1,8 +1,7 @@
 {
   "name": "cloudcruise",
-  "displayName": "CloudCruise",
   "version": "1.19.0",
-  "description": "Build, edit, and debug CloudCruise browser automation workflows from your coding agent.",
+  "description": "Connect your CloudCruise account: start workflow runs and follow them, work with the CloudCruise builder agent, and call the CloudCruise API.",
   "author": {
     "name": "CloudCruise",
     "url": "https://cloudcruise.com"
@@ -13,10 +12,9 @@
   "keywords": [
     "browser-automation",
     "rpa",
-    "self-healing",
-    "healthcare",
-    "payer-portal",
-    "ehr"
+    "browser-agents",
+    "mcp"
   ],
-  "icon": "./icon.svg"
+  "icon": "./icon.svg",
+  "privacyPolicyUrl": "https://cloudcruise.com/privacy"
 }
