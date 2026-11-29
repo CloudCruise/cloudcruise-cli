@@ -15,6 +15,6 @@
     "browser-agents",
     "mcp"
   ],
-  "icon": "./icon.svg",
+  "icon": "./icon.png",
   "privacyPolicyUrl": "https://cloudcruise.com/privacy"
 }

@@ -39,11 +39,11 @@ function writeJson(path, value) {
 
 function buildClaude(dest) {
   mkdirSync(join(dest, ".claude-plugin"), { recursive: true })
-  writeJson(join(dest, ".claude-plugin", "plugin.json"), { ...manifest, icon: "./icon.svg", privacyPolicyUrl: openai.extensions["com.openai"].interface.privacyPolicyURL })
+  writeJson(join(dest, ".claude-plugin", "plugin.json"), { ...manifest, icon: "./icon.png", privacyPolicyUrl: openai.extensions["com.openai"].interface.privacyPolicyURL })
   writeJson(join(dest, ".mcp.json"), {
     mcpServers: { cloudcruise: { type: "http", url: source.mcp.url, oauth: source.mcp.claudeCode } }
   })
-  cpSync(join(root, "assets", "icon.svg"), join(dest, "icon.svg"))
+  cpSync(join(root, "assets", "icon.png"), join(dest, "icon.png"))
   cpSync(join(root, "plugin-src", "README.md"), join(dest, "README.md"))
   cpSync(join(root, "LICENSE"), join(dest, "LICENSE"))
   return walk(dest)
@@ -62,7 +62,7 @@ function buildOpenai(dest) {
     }
   })
   mkdirSync(join(dest, "assets"))
-  cpSync(join(root, "assets", "logo-512.png"), join(dest, "assets", "logo.png"))
+  cpSync(join(root, "assets", "icon.png"), join(dest, "assets", "logo.png"))
   return walk(dest)
 }
 
