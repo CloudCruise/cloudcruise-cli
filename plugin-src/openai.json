@@ -39,34 +39,34 @@
         "test_cases": {
           "positive": [
             {
-              "description": "Account and workspaces. Setup: signed in as the reviewer account, which belongs to the Reviewer Demo workspace. Checks that the assistant reads the signed-in user and workspaces from the API instead of guessing.",
+              "description": "Account and workspaces. Setup: signed in as the reviewer account, a member of Test Workspace, which holds the workflow \"Demo: first book title\" (no inputs; opens books.toscrape.com and returns the first book's title; read-only). Checks that the assistant reads the user and workspaces from the API instead of guessing.",
               "prompt": "Which CloudCruise workspaces do I have access to?",
               "tools_triggered": "whoami",
-              "expected_behavior": "The assistant calls whoami with no arguments and answers with the reviewer account's email and the workspace names and roles whoami returned, including Reviewer Demo. It lists no workspace that whoami did not return."
+              "expected_behavior": "The assistant calls whoami with no arguments and answers with the account's email and the workspaces whoami returned, including Test Workspace. It names no workspace whoami did not return."
             },
             {
-              "description": "Find and call an API operation. Setup: the Reviewer Demo workspace holds the Demo product lookup workflow. Checks the search-then-call pattern and that workspace_id is the id whoami returned.",
-              "prompt": "List the workflows in my Reviewer Demo workspace.",
+              "description": "Find and call an API operation. Setup: signed in as the reviewer account, a member of Test Workspace, which holds the workflow \"Demo: first book title\" (no inputs; opens books.toscrape.com and returns the first book's title; read-only). Checks the search-then-call pattern and that workspace_id is the id whoami returned.",
+              "prompt": "List the workflows in Test Workspace.",
               "tools_triggered": "whoami, search, call",
-              "expected_behavior": "The assistant calls whoami to get the Reviewer Demo workspace id, calls search with a query like \"list workflows\", then calls call with operation workflows.list and workspace_id set to that id. The answer lists the workflows call returned, including Demo product lookup, and no others."
+              "expected_behavior": "The assistant gets the Test Workspace id from whoami, calls search with a query like \"list workflows\", then calls call with operation workflows.list and that workspace_id. The answer lists the workflows call returned, including \"Demo: first book title\", and no others."
             },
             {
-              "description": "Run a workflow and report its result. Setup: Demo product lookup takes one input, search_term, and looks the term up on the public demo site; it has no side effects. Checks that the assistant reads the input schema, starts the run with valid inputs, and follows it to a final status.",
-              "prompt": "Run the Demo product lookup workflow for \"blue mug\" and tell me what it found.",
-              "tools_triggered": "whoami, search, call, run, observe",
-              "expected_behavior": "The assistant reads the workflow's input schema (call with workflows.get_input_schema), calls run with the workflow id, the Reviewer Demo workspace_id and inputs {\"search_term\": \"blue mug\"}, then calls observe with the returned handle, passing each result's after cursor, until the run is final. It reports the run's final status and the output data observe returned. It does not claim a result before the run is final."
+              "description": "Run a workflow and report its result. Setup: signed in as the reviewer account, a member of Test Workspace, which holds the workflow \"Demo: first book title\" (no inputs; opens books.toscrape.com and returns the first book's title; read-only). Checks that the assistant starts the run and follows it to a final status before answering.",
+              "prompt": "Run the \"Demo: first book title\" workflow and tell me what it found.",
+              "tools_triggered": "run, observe",
+              "expected_behavior": "The assistant calls run with the workflow's id, the Test Workspace workspace_id and empty inputs, then calls observe with the returned handle, passing each result's after value, until done is true. It reports status execution.success and the first_book_title observe returned (\"A Light in the Attic\" while the site is unchanged). It does not report a result before the run is done."
             },
             {
-              "description": "Explain a failed run. Setup: Demo product lookup fails with a not-found error when the search term matches nothing on the demo site. Checks that the assistant follows the run to failure and explains it from the run's recorded errors.",
-              "prompt": "Run Demo product lookup for \"zzzz-no-such-product\". If it fails, tell me why.",
-              "tools_triggered": "run, observe, search, call",
-              "expected_behavior": "The assistant starts the run and follows it with observe until it is final with status execution.failed. It then reads the run's errors (call with runs.get for the session id, or runs.get_workflow_errors) and explains the failure using the error message and node the API returned. It does not invent a cause."
+              "description": "Read a finished run's details. Setup: signed in as the reviewer account, a member of Test Workspace, which holds the workflow \"Demo: first book title\" (no inputs; opens books.toscrape.com and returns the first book's title; read-only). Run case 3 first in the same conversation. Checks that the assistant reads the run's record rather than repeating the earlier answer.",
+              "prompt": "Show me the details of that run: its status, how long it took, and its screen recording.",
+              "tools_triggered": "search, call",
+              "expected_behavior": "The assistant calls call with operation runs.get and the run's session id from case 3. It reports the status, the duration from cumulative_duration (a few seconds), and the screen recording link from video_urls, all as runs.get returned them."
             },
             {
-              "description": "Build a new workflow with the builder agent. Setup: none beyond the Reviewer Demo workspace. Checks that the assistant starts a builder conversation with a name and start URL, follows the turn, and reports the saved workflow.",
-              "prompt": "In my Reviewer Demo workspace, create a CloudCruise workflow called \"Demo page title\" that opens the demo site and returns the page title.",
+              "description": "Build a new workflow with the builder agent. Setup: signed in as the reviewer account, a member of Test Workspace, which holds the workflow \"Demo: first book title\" (no inputs; opens books.toscrape.com and returns the first book's title; read-only). Checks that the assistant starts a builder conversation with a name and start URL, follows the turn, and reports the saved workflow.",
+              "prompt": "In Test Workspace, create a CloudCruise workflow called \"Demo eligibility summary\" that opens https://demo.cloudcruise.com/eligibility-summary and returns the plan name, coverage status and primary care copay.",
               "tools_triggered": "whoami, build, observe",
-              "expected_behavior": "The assistant calls build with the Reviewer Demo workspace_id, name \"Demo page title\", the demo site as start_url and a message describing the task, then calls observe with the returned handle until the builder's turn ends. It reports what the builder said and the workflow_id observe returned once the builder saved the workflow. If the builder asks a question, the assistant relays it to the user instead of answering on the user's behalf."
+              "expected_behavior": "The assistant calls build with the Test Workspace workspace_id, name \"Demo eligibility summary\", start_url https://demo.cloudcruise.com/eligibility-summary and a message describing the task, then calls observe with the returned handle until the builder's turn ends. It reports what the builder said and the workflow_id once the builder saved the workflow. If the builder asks a question, the assistant relays it to the user rather than answering for them."
             }
           ],
           "negative": [
