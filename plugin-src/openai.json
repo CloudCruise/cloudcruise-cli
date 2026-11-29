@@ -27,7 +27,7 @@
           "Run my CloudCruise workflow and tell me what it returned",
           "Why did my last CloudCruise run fail?"
         ],
-        "websiteURL": "https://cloudcruise.com",
+        "websiteURL": "https://docs.cloudcruise.com/sdk/mcp/overview",
         "supportURL": "https://github.com/CloudCruise/cloudcruise-cli/issues",
         "privacyPolicyURL": "https://cloudcruise.com/privacy",
         "termsOfServiceURL": "https://cloudcruise.com/terms",
