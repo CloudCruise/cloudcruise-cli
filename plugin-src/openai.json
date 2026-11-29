@@ -18,8 +18,8 @@
     "com.openai": {
       "interface": {
         "displayName": "CloudCruise",
-        "shortDescription": "Build and run browser agents",
-        "longDescription": "CloudCruise is a developer platform for building fast, reliable browser agents that work through web portals for you, such as payer portals, EHRs and vendor sites.\n\nThis plugin connects your assistant to your CloudCruise account. It can:\n- show your account and the workspaces you belong to;\n- find and call CloudCruise API operations, such as listing workflows, reading a workflow's input schema, reading a run's results, errors and debug snapshots, and managing vault credentials;\n- start a workflow run with its inputs and follow it to its result;\n- talk to the CloudCruise builder agent, which builds and edits a workflow in a live browser, and follow its progress.\n\nIt is for engineers and operations teams who automate work on websites that have no API. It needs a CloudCruise account.",
+        "shortDescription": "Build computer use agents",
+        "longDescription": "CloudCruise is a developer platform for building fast, reliable computer use agents that work through web portals for you, such as payer portals, EHRs and vendor sites.\n\nThis plugin connects your assistant to your CloudCruise account. It can:\n- show your account and the workspaces you belong to;\n- find and call CloudCruise API operations, such as listing workflows, reading a workflow's input schema, reading a run's results, errors and debug snapshots, and managing vault credentials;\n- start a workflow run with its inputs and follow it to its result;\n- talk to the CloudCruise builder agent, which builds and edits a workflow in a live browser, and follow its progress.\n\nIt is for engineers and operations teams who automate work on websites that have no API. It needs a CloudCruise account.",
         "developerName": "CloudCruise",
         "category": "Developer Tools",
         "defaultPrompt": [
@@ -88,7 +88,7 @@
       },
       "publication": {
         "countries": [],
-        "release_notes": "Adds the CloudCruise MCP server. The plugin connects to your CloudCruise account over OAuth and provides six tools: whoami, search and call for the CloudCruise API, run and observe to start a workflow run and follow it, and build to work with the CloudCruise builder agent. The CLI skills of earlier versions are no longer included; coding agents can install them with the CloudCruise CLI."
+        "release_notes": "Adds the CloudCruise MCP server. The plugin connects to your CloudCruise account over OAuth and provides six tools: whoami, search and call for the CloudCruise API, run and observe to start a workflow run and follow it, and build to work with the CloudCruise builder agent."
       }
     }
   }
