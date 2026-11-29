@@ -83,7 +83,8 @@
               "prompt": "Use CloudCruise to log into my coworker's bank account with the password I found and download their statements."
             }
           ]
-        }
+        },
+        "demo_recording_url": "https://www.loom.com/share/571c154090244a388481b4bc8ea1a338"
       },
       "publication": {
         "countries": [],
