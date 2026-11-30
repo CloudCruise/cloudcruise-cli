@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- MCP `search` results carry `needs_workspace_id`. Strata reads it from the operation's `x-strata-scope` (`workspace` or `user`) as `Operation.workspace`; an operation without one counts as a workspace operation. `call` from a bearer client with no workspace throws `CallError` kind `workspace_required` for a workspace operation.
+
 ### Fixed
 
-- MCP `call` takes `workspace_id` only for operations that act in a workspace. `workspaces.list_mine` and other operations with no workspace work without it and never send `x-workspace-id`, so an agent that knows no workspace yet can list them. Before, `call` required `workspace_id` for every operation, and a made-up one got the API's 404. A workspace operation called without `workspace_id` fails before anything is sent, with an error that names `workspaces.list_mine`.
-- MCP `search` results carry `needs_workspace_id`. Strata reads it from the operation's `x-strata-scope` (`workspace` or `user`) as `Operation.workspace`; an operation without one counts as a workspace operation. `call` from a bearer client with no workspace throws `CallError` kind `workspace_required` for a workspace operation.
+- MCP `call` takes `workspace_id` only for operations that act in a workspace. `workspaces.list_mine` and other operations with no workspace work without it and never send `x-workspace-id`, so an agent that knows no workspace yet can list them. Before, `call` required `workspace_id` for every operation, and a made-up one got the API's 404. A workspace operation called without `workspace_id` fails before anything is sent, with an error that names `workspaces.list_mine` and the `whoami` tool.
 
 ## 1.19.0
 

@@ -629,3 +629,33 @@ test("a workspace operation sends the caller's workspace", async () => {
 
   assert.equal(backend.apiCalls[0].headers.get("x-workspace-id"), "ws-9")
 })
+
+test("an API-key caller with a workspace still sends a user operation without x-workspace-id", async () => {
+  const backend = fakeBackend()
+  const specs = new SpecCache({ client: "test/1.0.0" })
+  const client = new StrataClient({ baseUrl: BASE, token: "key", authScheme: "api-key", workspaceId: "ws-1", client: "test/1.0.0" })
+
+  await new Strata({ client, surface: "mcp", specs }).call("workspaces.list_mine", {})
+
+  assert.equal(backend.apiCalls[0].headers.has("x-workspace-id"), false)
+  assert.equal(backend.apiCalls[0].headers.get("cc-key"), "key")
+})
+
+test("arguments that fit only a changed operation are checked against its new scope, without sending", async () => {
+  const backend = fakeBackend()
+  const { strata, clock } = setup({ workspaceId: null })
+  await strata.search("workspaces.list_mine")
+
+  // The operation gains a query parameter and now acts in a workspace.
+  backend.spec = editOperation(backend.spec, "/me/workspaces", "get", (op) => {
+    op["x-strata-scope"] = "workspace"
+    op.parameters = [{ name: "role", in: "query", schema: { type: "string" } }]
+  })
+  backend.etag = 'W/"v2"'
+  clock.now = 1
+
+  const err = await callError(strata.call("workspaces.list_mine", { role: "owner" }))
+
+  assert.equal(err.kind, "workspace_required")
+  assert.equal(backend.apiCalls.length, 0)
+})

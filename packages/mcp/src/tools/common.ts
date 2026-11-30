@@ -20,8 +20,8 @@ export const TOKEN_REJECTED = /invalid or expired|missing authorization|missing 
 export const RECONNECT =
   "The CloudCruise API rejected your token. Reconnect the CloudCruise connector to sign in again."
 
-// run, observe and build always act in a workspace and require it; call makes it
-// optional, since some operations need none. The schema refuses an id that isn't a
+// run and build always act in a workspace and require it (observe reads it from its
+// handle); call makes it optional, since some operations need none. The schema refuses an id that isn't a
 // UUID before it is sent, so a typo fails here instead of as the API's 404.
 export const workspaceIdInput = z.guid().describe("The workspace to act in.")
 

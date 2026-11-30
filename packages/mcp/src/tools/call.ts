@@ -32,7 +32,7 @@ export function registerCall(server: McpServer, tool: ToolContext): void {
         }
         if (err instanceof CallError && err.kind === "workspace_required") {
           return errorResult(
-            `${operation} acts in a workspace: pass workspace_id. Call workspaces.list_mine first to list the user's workspaces; it needs no workspace_id.`
+            `${operation} acts in a workspace: pass workspace_id. Call workspaces.list_mine first to list the user's workspaces; it needs no workspace_id. The whoami tool lists them too.`
           )
         }
         throw err

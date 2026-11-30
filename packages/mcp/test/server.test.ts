@@ -357,6 +357,7 @@ test("call of a workspace operation without workspace_id names workspaces.list_m
   const result = await tool("call", { operation: "workflows.list" })
   assert.equal(result.isError, true)
   assert.match(result.content[0].text, /^workflows\.list acts in a workspace: pass workspace_id\. Call workspaces\.list_mine first/)
+  assert.match(result.content[0].text, /whoami tool/)
   assert.equal(apiRequests.length, 0)
 })
 
