@@ -72,6 +72,14 @@ export class StrataClient {
     return this.options.baseUrl
   }
 
+  /**
+   * False when the API can't tell which workspace a request is for: a bearer token
+   * with no workspace. An API key is bound to its workspace on the server.
+   */
+  get hasWorkspace(): boolean {
+    return this.options.authScheme === "api-key" || !!this.options.workspaceId
+  }
+
   private url(path: string): string {
     return `${this.options.baseUrl}${path}`
   }
@@ -166,12 +174,20 @@ export class StrataClient {
   async request(
     method: string,
     path: string,
-    body?: unknown
+    body?: unknown,
+    options: { workspace?: boolean } = {}
   ): Promise<{ status: number; data: unknown }> {
     const hasBody = body !== undefined
+    let headers = hasBody ? this.headers() : this.authHeaders()
+    // The API checks any x-workspace-id it receives, so an operation outside a
+    // workspace goes without one.
+    if (options.workspace === false) {
+      const { "x-workspace-id": _dropped, ...rest } = headers
+      headers = rest
+    }
     const res = await fetch(this.url(path), {
       method,
-      headers: hasBody ? this.headers() : this.authHeaders(),
+      headers,
       body: hasBody ? JSON.stringify(body) : undefined
     })
     if (!res.ok) {

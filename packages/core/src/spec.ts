@@ -19,6 +19,11 @@ export interface Operation {
   summary?: string
   description?: string
   hints: Hints
+  /**
+   * True when the operation acts in one workspace and needs the caller's workspace;
+   * false when signing in is enough. From `x-strata-scope`; a spec without it reads as true.
+   */
+  workspace: boolean
   /** The arguments `call` takes: path and query parameters, plus `body`. */
   input: JsonSchema
   /** The first 2xx JSON response schema, when the spec has one. */
@@ -227,6 +232,9 @@ function buildPlan(doc: Obj, path: string, method: string, item: Obj, op: Obj): 
     ...(typeof op.summary === "string" ? { summary: op.summary } : {}),
     ...(typeof op.description === "string" ? { description: op.description } : {}),
     hints: readHints(op["x-strata-hints"]),
+    // Only "user" frees an operation from the workspace: a missing or unknown scope
+    // keeps today's behavior, so a spec from before the marker still works.
+    workspace: op["x-strata-scope"] !== "user",
     input
   }
   const output = outputSchema(doc, op.responses)

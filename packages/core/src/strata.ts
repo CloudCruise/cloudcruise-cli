@@ -6,6 +6,7 @@ export type CallErrorKind =
   | "unknown_operation"
   | "not_read_only"
   | "invalid_arguments"
+  | "workspace_required"
   | "api_changed"
   | "api_error"
   | "unavailable"
@@ -119,9 +120,13 @@ export class Strata {
     }
 
     const operation = plan.operation
+    const { client } = this.options
+    if (operation.workspace && !client.hasWorkspace) {
+      throw new CallError("workspace_required", `${name} acts in a workspace, and none was given.`, { operation })
+    }
     const { path, body } = buildRequest(plan, args as Record<string, unknown>)
     try {
-      return await this.options.client.request(plan.method, path, body)
+      return await client.request(plan.method, path, body, { workspace: operation.workspace })
     } catch (err) {
       if (!(err instanceof ApiError)) {
         const warning = operation.hints.readOnlyHint

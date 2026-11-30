@@ -1,6 +1,6 @@
 import { afterEach, test } from "node:test"
 import assert from "node:assert/strict"
-import { CallError, SpecCache } from "../dist/index.js"
+import { CallError, SpecCache, Strata, StrataClient } from "../dist/index.js"
 import { BASE, editOperation, fakeBackend, setup } from "./helpers.ts"
 
 const realFetch = globalThis.fetch
@@ -555,4 +555,77 @@ test("a network failure is unavailable, and warns that a write may have run", as
   )
   assert.equal(read.message, "Could not reach the CloudCruise API for workflows.list.")
   assert.equal(backend.apiCalls.length, 2)
+})
+
+// Workspace scope
+
+test("search shows whether an operation needs a workspace; no x-strata-scope reads as yes", async () => {
+  fakeBackend()
+  const { strata } = setup()
+
+  const [mine] = await strata.search("workspaces.list_mine")
+  const [list] = await strata.search("workflows.list")
+  const [steps] = await strata.search("runs.steps")
+
+  assert.equal(mine.name, "workspaces.list_mine")
+  assert.equal(mine.workspace, false)
+  assert.equal(list.workspace, true)
+  assert.equal(steps.workspace, true)
+})
+
+test("an unknown x-strata-scope reads as needing a workspace", async () => {
+  const backend = fakeBackend()
+  backend.spec = editOperation(backend.spec, "/me/workspaces", "get", (op) => {
+    op["x-strata-scope"] = "organization"
+  })
+  const { strata } = setup()
+
+  const [mine] = await strata.search("workspaces.list_mine")
+
+  assert.equal(mine.workspace, true)
+})
+
+test("a workspace operation from a bearer caller with no workspace is refused without sending", async () => {
+  const backend = fakeBackend()
+  const { strata } = setup({ workspaceId: null })
+
+  const err = await callError(strata.call("workflows.list", {}))
+
+  assert.equal(err.kind, "workspace_required")
+  assert.match(err.message, /workflows\.list acts in a workspace/)
+  assert.equal(err.operation?.name, "workflows.list")
+  assert.equal(backend.apiCalls.length, 0)
+})
+
+test("a workspace operation from an API key with no workspace is sent: the key carries its workspace", async () => {
+  const backend = fakeBackend()
+  const specs = new SpecCache({ client: "test/1.0.0" })
+  const client = new StrataClient({ baseUrl: BASE, token: "key", authScheme: "api-key", client: "test/1.0.0" })
+
+  await new Strata({ client, surface: "mcp", specs }).call("workflows.list", {})
+
+  assert.equal(backend.apiCalls.length, 1)
+  assert.equal(backend.apiCalls[0].headers.has("x-workspace-id"), false)
+})
+
+test("a user operation is sent without x-workspace-id, with or without a workspace", async () => {
+  const backend = fakeBackend()
+
+  await setup({ workspaceId: null }).strata.call("workspaces.list_mine", {})
+  await setup({ workspaceId: "00000000-0000-0000-0000-000000000000" }).strata.call("workspaces.list_mine", {})
+
+  assert.equal(backend.apiCalls.length, 2)
+  for (const call of backend.apiCalls) {
+    assert.equal(call.url, `${BASE}/me/workspaces`)
+    assert.equal(call.headers.has("x-workspace-id"), false)
+    assert.equal(call.headers.get("authorization"), "Bearer tok")
+  }
+})
+
+test("a workspace operation sends the caller's workspace", async () => {
+  const backend = fakeBackend()
+
+  await setup({ workspaceId: "ws-9" }).strata.call("workflows.list", {})
+
+  assert.equal(backend.apiCalls[0].headers.get("x-workspace-id"), "ws-9")
 })

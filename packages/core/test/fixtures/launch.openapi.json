@@ -16,6 +16,7 @@
         "tags": ["Workflows"],
         "x-strata-surfaces": ["cli", "mcp"],
         "x-strata-name": "workflows.list",
+        "x-strata-scope": "workspace",
         "x-strata-hints": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         "parameters": [
           { "name": "search", "in": "query", "required": false, "description": "Only workflows whose name contains this text", "schema": { "type": "string" } }
@@ -36,6 +37,7 @@
         "tags": ["Workflows"],
         "x-strata-surfaces": ["cli", "mcp"],
         "x-strata-name": "workflows.get",
+        "x-strata-scope": "workspace",
         "x-strata-hints": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         "parameters": [
           { "name": "workflow_id", "in": "path", "required": true, "description": "The workflow's id", "schema": { "type": "string", "format": "uuid" } }
@@ -50,6 +52,7 @@
         "tags": ["Workflows"],
         "x-strata-surfaces": ["cli"],
         "x-strata-name": "workflows.delete",
+        "x-strata-scope": "workspace",
         "x-strata-hints": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false },
         "parameters": [{ "name": "workflow_id", "in": "path", "required": true, "schema": { "type": "string" } }],
         "responses": { "204": { "description": "Deleted" } }
@@ -63,6 +66,7 @@
         "tags": ["Runs"],
         "x-strata-surfaces": ["cli", "mcp"],
         "x-strata-name": "runs.list",
+        "x-strata-scope": "workspace",
         "x-strata-hints": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         "parameters": [
           { "name": "workflow_id", "in": "query", "required": false, "description": "Only runs of this workflow", "schema": { "type": "string", "format": "uuid" } },
@@ -96,6 +100,7 @@
         "tags": ["Runs"],
         "x-strata-surfaces": ["cli", "mcp"],
         "x-strata-name": "runs.start",
+        "x-strata-scope": "workspace",
         "x-strata-hints": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true },
         "requestBody": {
           "required": true,
@@ -121,6 +126,7 @@
         "tags": ["Runs"],
         "x-strata-surfaces": ["cli", "mcp"],
         "x-strata-name": "runs.get",
+        "x-strata-scope": "workspace",
         "x-strata-hints": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         "parameters": [
           { "name": "session_id", "in": "path", "required": true, "description": "The run's session id", "schema": { "type": "string" } }
@@ -138,6 +144,7 @@
         "tags": ["Builder"],
         "x-strata-surfaces": ["cli", "mcp"],
         "x-strata-name": "builder.message",
+        "x-strata-scope": "workspace",
         "x-strata-hints": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true },
         "parameters": [
           { "name": "session_id", "in": "path", "required": true, "description": "The builder session's id", "schema": { "type": "string" } }
@@ -165,6 +172,7 @@
         "tags": ["Builder"],
         "x-strata-surfaces": ["cli", "mcp"],
         "x-strata-name": "builder.turn",
+        "x-strata-scope": "workspace",
         "x-strata-hints": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         "parameters": [
           { "name": "session_id", "in": "path", "required": true, "description": "The builder session's id", "schema": { "type": "string" } }
@@ -185,6 +193,18 @@
             }
           }
         }
+      }
+    },
+    "/me/workspaces": {
+      "get": {
+        "operationId": "MeController_listWorkspaces",
+        "summary": "List my workspaces",
+        "description": "Returns the workspaces the signed-in user belongs to: each one's id, name, organization and the user's role. Use a workspace's id as workspace_id for operations that act in a workspace.",
+        "x-strata-surfaces": ["cli", "mcp"],
+        "x-strata-name": "workspaces.list_mine",
+        "x-strata-scope": "user",
+        "x-strata-hints": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+        "responses": { "200": { "description": "The user's workspaces" } }
       }
     },
     "/vault": {
