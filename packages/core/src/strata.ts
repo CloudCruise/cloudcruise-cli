@@ -121,12 +121,12 @@ export class Strata {
 
     const operation = plan.operation
     const { client } = this.options
-    if (operation.workspace && !client.hasWorkspace) {
+    if (operation.scope === "workspace" && !client.hasWorkspace) {
       throw new CallError("workspace_required", `${name} acts in a workspace, and none was given.`, { operation })
     }
     const { path, body } = buildRequest(plan, args as Record<string, unknown>)
     try {
-      return await client.request(plan.method, path, body, { workspace: operation.workspace })
+      return await client.request(plan.method, path, body, { scope: operation.scope })
     } catch (err) {
       if (!(err instanceof ApiError)) {
         const warning = operation.hints.readOnlyHint

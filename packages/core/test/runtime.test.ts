@@ -559,7 +559,7 @@ test("a network failure is unavailable, and warns that a write may have run", as
 
 // Workspace scope
 
-test("search shows whether an operation needs a workspace; no x-strata-scope reads as yes", async () => {
+test("search shows each operation's scope; no x-strata-scope reads as workspace", async () => {
   fakeBackend()
   const { strata } = setup()
 
@@ -568,12 +568,12 @@ test("search shows whether an operation needs a workspace; no x-strata-scope rea
   const [steps] = await strata.search("runs.steps")
 
   assert.equal(mine.name, "workspaces.list_mine")
-  assert.equal(mine.workspace, false)
-  assert.equal(list.workspace, true)
-  assert.equal(steps.workspace, true)
+  assert.equal(mine.scope, "user")
+  assert.equal(list.scope, "workspace")
+  assert.equal(steps.scope, "workspace")
 })
 
-test("an unknown x-strata-scope reads as needing a workspace", async () => {
+test("an unknown x-strata-scope reads as workspace", async () => {
   const backend = fakeBackend()
   backend.spec = editOperation(backend.spec, "/me/workspaces", "get", (op) => {
     op["x-strata-scope"] = "organization"
@@ -582,7 +582,7 @@ test("an unknown x-strata-scope reads as needing a workspace", async () => {
 
   const [mine] = await strata.search("workspaces.list_mine")
 
-  assert.equal(mine.workspace, true)
+  assert.equal(mine.scope, "workspace")
 })
 
 test("a workspace operation from a bearer caller with no workspace is refused without sending", async () => {

@@ -1,3 +1,4 @@
+import type { Scope } from "./spec.js"
 /**
  * Error thrown for non-2xx API responses. Carries the HTTP status and, when the
  * body is a JSON error envelope, the machine-readable `code` (e.g. SESSION_BUSY,
@@ -84,9 +85,9 @@ export class StrataClient {
     return `${this.options.baseUrl}${path}`
   }
 
-  private headers(extra?: Record<string, string>): Record<string, string> {
+  private headers(extra?: Record<string, string>, scope: Scope = "workspace"): Record<string, string> {
     return {
-      ...this.authHeaders(),
+      ...this.authHeaders(undefined, scope),
       "Content-Type": "application/json",
       ...extra
     }
@@ -175,16 +176,10 @@ export class StrataClient {
     method: string,
     path: string,
     body?: unknown,
-    options: { workspace?: boolean } = {}
+    options: { scope?: Scope } = {}
   ): Promise<{ status: number; data: unknown }> {
     const hasBody = body !== undefined
-    let headers = hasBody ? this.headers() : this.authHeaders()
-    // The API checks any x-workspace-id it receives, so an operation outside a
-    // workspace goes without one.
-    if (options.workspace === false) {
-      const { "x-workspace-id": _dropped, ...rest } = headers
-      headers = rest
-    }
+    const headers = hasBody ? this.headers(undefined, options.scope) : this.authHeaders(undefined, options.scope)
     const res = await fetch(this.url(path), {
       method,
       headers,
@@ -202,7 +197,11 @@ export class StrataClient {
     }
   }
 
-  authHeaders(extra?: Record<string, string>): Record<string, string> {
+  /**
+   * Sends x-workspace-id when the client has a workspace, except for a `user` operation:
+   * the API checks any x-workspace-id it receives, so one outside a workspace goes without.
+   */
+  authHeaders(extra?: Record<string, string>, scope: Scope = "workspace"): Record<string, string> {
     const { token, authScheme, workspaceId, client, agent } = this.options
     return {
       "X-CloudCruise-Client": client,
@@ -210,7 +209,7 @@ export class StrataClient {
       ...(authScheme === "bearer"
         ? { Authorization: `Bearer ${token}` }
         : { "cc-key": token }),
-      ...(workspaceId ? { "x-workspace-id": workspaceId } : {}),
+      ...(workspaceId && scope !== "user" ? { "x-workspace-id": workspaceId } : {}),
       ...extra
     }
   }

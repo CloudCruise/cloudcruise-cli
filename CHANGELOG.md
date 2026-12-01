@@ -4,7 +4,7 @@
 
 ### Added
 
-- MCP `search` results carry `needs_workspace_id`. Strata reads it from the operation's `x-strata-scope` (`workspace` or `user`) as `Operation.workspace`; an operation without one counts as a workspace operation. `call` from a bearer client with no workspace throws `CallError` kind `workspace_required` for a workspace operation.
+- MCP `search` results carry `needs_workspace_id`. Strata reads it from the operation's `x-strata-scope` (`workspace` or `user`) as `Operation.scope`; a missing or unknown scope reads as `workspace`. `call` from a bearer client with no workspace throws `CallError` kind `workspace_required` for a workspace operation.
 
 ### Fixed
 
