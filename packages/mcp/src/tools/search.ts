@@ -37,7 +37,14 @@ export async function registerSearch(server: McpServer, tool: ToolContext): Prom
       // The description says what an operation returns; output schemas would only cost tokens.
       return text(
         JSON.stringify(
-          found.map(({ name, summary, description, hints, input }) => ({ name, summary, description, hints, input }))
+          found.map(({ name, summary, description, hints, scope, input }) => ({
+            name,
+            summary,
+            description,
+            hints,
+            needs_workspace_id: scope === "workspace",
+            input
+          }))
         )
       )
     }
