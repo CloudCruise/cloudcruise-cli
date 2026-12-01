@@ -1,0 +1,20 @@
+{
+  "name": "cloudcruise",
+  "version": "1.19.0",
+  "description": "Connect your CloudCruise account: start workflow runs and follow them, work with the CloudCruise builder agent, and call the CloudCruise API.",
+  "author": {
+    "name": "CloudCruise",
+    "url": "https://cloudcruise.com"
+  },
+  "homepage": "https://github.com/CloudCruise/cloudcruise-cli",
+  "repository": "https://github.com/CloudCruise/cloudcruise-cli",
+  "license": "MIT",
+  "keywords": [
+    "browser-automation",
+    "rpa",
+    "computer-use-agents",
+    "mcp"
+  ],
+  "icon": "./icon.png",
+  "privacyPolicyUrl": "https://cloudcruise.com/privacy"
+}

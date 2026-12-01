@@ -33,7 +33,8 @@
     "typecheck": "npm run build -w @cloudcruise/strata && npm run build -w @cloudcruise/mcp && tsc --noEmit",
     "prepublishOnly": "npm run build",
     "test": "npm run build && npm test -w @cloudcruise/strata && npm test -w @cloudcruise/mcp && node --test test/*.test.ts",
-    "build:openai-plugin": "node scripts/build-openai-plugin.mjs"
+    "build:plugin": "node scripts/build-plugin.mjs",
+    "build:openai-plugin": "node scripts/build-plugin.mjs --openai"
   },
   "files": [
     ".env.example",
