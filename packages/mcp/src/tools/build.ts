@@ -13,6 +13,12 @@ export const BUILD_TIMING: BuildTiming = { progressMs: 10_000 }
 
 const input = z.object({
   workspace_id: workspaceIdInput,
+  action: z
+    .enum(["send", "interrupt", "end"])
+    .optional()
+    .describe(
+      "send (the default) sends a message or answers a question; interrupt stops the running turn of conversation_id; end closes conversation_id and its browser"
+    ),
   conversation_id: z.guid().optional().describe("The conversation to continue. Omit to start a new one."),
   message: z.string().min(1).optional().describe("What to tell the builder"),
   responses: z
@@ -33,7 +39,7 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
     "build",
     {
       title: "Build a workflow",
-      description: `Send a message to the CloudCruise workflow builder agent, starting a new builder conversation or continuing one, or answer its question. The builder works in a live browser and edits the workflow. Returns the conversation_id and a handle; to follow the turn, use observe, which returns the workflow_id once the builder has saved the workflow. ${STOP} ${END}`,
+      description: `Work with the CloudCruise workflow builder agent: send it a message, starting a new builder conversation or continuing one, or answer its question; or stop its running turn, or end the conversation. The builder works in a live browser and edits the workflow. A message or answer returns the conversation_id and a handle; to follow the turn, use observe, which returns the workflow_id once the builder has saved the workflow. ${STOP} ${END}`,
       inputSchema: input,
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       _meta: { "anthropic/alwaysLoad": true }
@@ -42,6 +48,7 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
       const problem = checkInput(args)
       if (problem) return errorResult(problem)
       const api = client(tool, ctx, args.workspace_id)
+      if (args.action === "interrupt" || args.action === "end") return control(api, args.action, args.conversation_id!)
       const handle = (id: string) => formatHandle({ kind: "turn", workspaceId: args.workspace_id, id })
       try {
         let id = args.conversation_id ?? (await start(api, args, ctx, timing))
@@ -96,6 +103,13 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
 }
 
 function checkInput(args: Input): string | undefined {
+  if (args.action === "interrupt" || args.action === "end") {
+    if (!args.conversation_id) return `${args.action} acts on a conversation: pass its conversation_id.`
+    if (args.message !== undefined || args.responses !== undefined || args.workflow_id || args.name || args.start_url) {
+      return `${args.action} takes only workspace_id and conversation_id.`
+    }
+    return undefined
+  }
   if ((args.message === undefined) === (args.responses === undefined)) {
     return "Pass either message or responses, not both and not neither."
   }
@@ -185,6 +199,31 @@ async function answer(
   }
   const reply = await api.post<{ turnId?: unknown }>(builderPath(id, "respond"), { messageId: state.humanInput.messageId, responses })
   return { turnId: openTurn(reply) }
+}
+
+// Interrupt and end never follow a cleared conversation to its successor: that would stop
+// or close a conversation the caller didn't name. They say where it continues instead.
+async function control(api: StrataClient, action: "interrupt" | "end", id: string): Promise<CallToolResult> {
+  try {
+    if (action === "interrupt") {
+      await api.post(builderPath(id, "interrupt"))
+      return structured({
+        conversation_id: id,
+        interrupted: true,
+        next: "The conversation stays open: send the next message with build."
+      })
+    }
+    await api.delete(`/workflow-builder/agent/${id}`)
+    return structured({ conversation_id: id, ended: true })
+  } catch (err) {
+    const successor = successorOf(err)
+    if (successor) {
+      return errorResult(
+        `This conversation was cleared and continues as ${successor}; nothing was changed. To ${action} that one, call build with action ${action} and conversation_id ${successor}.`
+      )
+    }
+    return failure(err)
+  }
 }
 
 // The conversation exists but the message didn't reach it: an error that still carries the handle.

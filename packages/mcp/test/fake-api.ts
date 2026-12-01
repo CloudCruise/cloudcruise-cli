@@ -208,6 +208,14 @@ export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPE
       if (action === "respond") return send(201, scripted ?? { conversationId: id, accepted: true, turnId: script[0].turnId })
       return send(200, { conversationId: id, ...(script.length > 1 ? script.shift() : script[0]) })
     }
+    if ((m = /^(?:POST \/workflow-builder\/agent\/([^/]+)\/interrupt|DELETE \/workflow-builder\/agent\/([^/]+))$/.exec(route))) {
+      const id = m[1] ?? m[2]
+      if (cleared.has(id)) {
+        const successor = cleared.get(id)
+        return send(404, { statusCode: 404, code: "CONVERSATION_NOT_FOUND", message: "Conversation not found", ...(successor ? { successorConversationId: successor } : {}) })
+      }
+      return send(m[1] ? 201 : 200, { success: true })
+    }
     if ((m = /^POST \/builder\/sessions\/([^/]+)\/messages$/.exec(route))) return send(202)
     if ((m = /^GET \/builder\/sessions\/([^/]+)\/turn$/.exec(route))) {
       return send(200, { state: "waiting_for_user", messages: ["Added a login step. Which credential should it use?"] })
