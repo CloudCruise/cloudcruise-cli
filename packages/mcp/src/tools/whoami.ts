@@ -20,7 +20,7 @@ export function registerWhoami(server: McpServer, tool: ToolContext): void {
     {
       title: "Who am I",
       description: "Show the signed-in CloudCruise user and the workspaces they belong to.",
-      annotations: { readOnlyHint: true, openWorldHint: false }
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     async (ctx) => {
       const api = client(tool, ctx)

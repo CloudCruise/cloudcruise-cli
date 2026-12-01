@@ -198,6 +198,11 @@ for (const { era, negotiation } of ERAS) {
     for (const tool of tools) {
       assert.ok(tool.title, `${tool.name} title`)
       assert.equal(tool.annotations?.readOnlyHint, !writers.includes(tool.name), `${tool.name} readOnlyHint`)
+      // OpenAI's plugin review rejects a tool unless all three hints are explicit booleans; MCP defaults would read a missing destructiveHint as true.
+      for (const hint of ["readOnlyHint", "destructiveHint", "openWorldHint"] as const) {
+        assert.equal(typeof tool.annotations?.[hint], "boolean", `${tool.name} ${hint} is explicit`)
+      }
+      assert.equal(tool.annotations?.destructiveHint, writers.includes(tool.name), `${tool.name} destructiveHint`)
     }
     for (const tool of tools.filter((t) => writers.includes(t.name))) {
       // Each can cause irreversible effects: build's builder acts in a live browser on real sites.
