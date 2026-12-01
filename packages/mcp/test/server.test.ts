@@ -193,8 +193,8 @@ for (const { era, negotiation } of ERAS) {
       assert.equal(tool.annotations?.readOnlyHint, !writers.includes(tool.name), `${tool.name} readOnlyHint`)
     }
     for (const tool of tools.filter((t) => writers.includes(t.name))) {
-      // build edits a draft workflow; nothing it does is irreversible.
-      assert.equal(tool.annotations?.destructiveHint, tool.name !== "build", `${tool.name} destructiveHint`)
+      // Each can cause irreversible effects: build's builder acts in a live browser on real sites.
+      assert.equal(tool.annotations?.destructiveHint, true, `${tool.name} destructiveHint`)
       // build and run only act in a workspace. call takes one for the operations that need it.
       const required = tool.inputSchema.required?.includes("workspace_id")
       assert.equal(required, tool.name !== "call", `${tool.name} workspace_id required`)
