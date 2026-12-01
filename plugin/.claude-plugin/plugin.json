@@ -15,6 +15,7 @@
     "computer-use-agents",
     "mcp"
   ],
-  "icon": "./icon.png",
+  "displayName": "CloudCruise",
+  "icon": "./.claude-plugin/icon.png",
   "privacyPolicyUrl": "https://cloudcruise.com/privacy"
 }
