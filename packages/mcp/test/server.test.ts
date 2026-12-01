@@ -122,6 +122,13 @@ test("protected-resource metadata names the /mcp resource, one issuer and the sc
   }
 })
 
+test("/.well-known/openai-apps-challenge returns the OpenAI domain verification token as plain text without auth", async () => {
+  const res = await fetch(`${config.publicUrl}/.well-known/openai-apps-challenge`)
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get("content-type") ?? "", /^text\/plain/)
+  assert.equal(await res.text(), "_xuKxsjKcvRKJpEynbjwmz8BTjtARm72yRZ8QqweEcQ")
+})
+
 test("a foreign Host header is rejected", async () => {
   const { request } = await import("node:http")
   const status = await new Promise<number>((resolve, reject) => {
