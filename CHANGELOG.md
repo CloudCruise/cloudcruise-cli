@@ -4,7 +4,13 @@
 
 ### Added
 
+- MCP `build` takes `action`: `send` (the default), `interrupt` to stop the running turn, or `end` to close the conversation and its browser. Interrupt and end never act on a cleared conversation's successor; they name it and change nothing. `build` and `observe` now point at these actions instead of `call` with `builder.interrupt` or `builder.end`, which plugin directory scanners flagged as operations the tool runs without exposing them.
+- Strata `call` takes `writeOnly`, which refuses a read-only operation without sending it (`CallError` kind `read_only`).
 - MCP `search` results carry `needs_workspace_id`. Strata reads it from the operation's `x-strata-scope` (`workspace` or `user`) as `Operation.scope`; a missing or unknown scope reads as `workspace`. `call` from a bearer client with no workspace throws `CallError` kind `workspace_required` for a workspace operation.
+
+### Changed
+
+- MCP `call` is now two tools: `call_read` (read-only, not destructive) runs only operations whose `readOnlyHint` is true, and `call_write` (destructive) runs only the rest. Each refuses the other's operations without sending them. `search` results name the tool in `tool`. The Anthropic connector review rejects one tool that both reads and writes.
 
 ### Fixed
 

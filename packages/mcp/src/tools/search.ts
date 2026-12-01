@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server"
 import * as z from "zod/v4"
+import { callToolFor } from "./call.js"
 import { strata, text, type ToolContext } from "./common.js"
 
 // The areas in search's description, from the last spec read. Only the first
@@ -21,7 +22,7 @@ export async function registerSearch(server: McpServer, tool: ToolContext): Prom
       description: [
         "Find the CloudCruise API operations that do what the user asked.",
         categories.length ? `Areas: ${categories.join(", ")}.` : "",
-        "Describe the task in plain words, e.g. \"list my workflows\". Each result gives an operation's name, what it does and returns, and the arguments `call` takes. Search before `call`."
+        "Describe the task in plain words, e.g. \"list my workflows\". Each result gives an operation's name, what it does and returns, the arguments it takes, and the tool that runs it: call_read or call_write."
       ]
         .filter(Boolean)
         .join(" "),
@@ -43,6 +44,7 @@ export async function registerSearch(server: McpServer, tool: ToolContext): Prom
             description,
             hints,
             needs_workspace_id: scope === "workspace",
+            tool: callToolFor(hints),
             input
           }))
         )

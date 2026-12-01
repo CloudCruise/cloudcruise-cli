@@ -190,11 +190,11 @@ test("[2026-07-28] an unsupported protocol version is 400 naming the supported o
 })
 
 for (const { era, negotiation } of ERAS) {
-  test(`[${era}] every tool has a title; only build, call and run may change data`, async () => {
+  test(`[${era}] every tool has a title; only build, call_write and run may change data`, async () => {
     const client = await connect(mcpUrl, negotiation)
     const { tools } = await client.listTools()
-    assert.deepEqual(tools.map((t) => t.name).sort(), ["build", "call", "observe", "run", "search", "whoami"])
-    const writers = ["build", "call", "run"]
+    assert.deepEqual(tools.map((t) => t.name).sort(), ["build", "call_read", "call_write", "observe", "run", "search", "whoami"])
+    const writers = ["build", "call_write", "run"]
     for (const tool of tools) {
       assert.ok(tool.title, `${tool.name} title`)
       assert.equal(tool.annotations?.readOnlyHint, !writers.includes(tool.name), `${tool.name} readOnlyHint`)
@@ -207,13 +207,15 @@ for (const { era, negotiation } of ERAS) {
     for (const tool of tools.filter((t) => writers.includes(t.name))) {
       // Each can cause irreversible effects: build's builder acts in a live browser on real sites.
       assert.equal(tool.annotations?.destructiveHint, true, `${tool.name} destructiveHint`)
-      // build and run only act in a workspace. call takes one for the operations that need it.
+    }
+    // build and run only act in a workspace. call_read and call_write take one for the operations that need it.
+    for (const tool of tools.filter((t) => ["build", "run", "call_read", "call_write"].includes(t.name))) {
       const required = tool.inputSchema.required?.includes("workspace_id")
-      assert.equal(required, tool.name !== "call", `${tool.name} workspace_id required`)
+      assert.equal(required, !tool.name.startsWith("call_"), `${tool.name} workspace_id required`)
       assert.ok("workspace_id" in (tool.inputSchema.properties ?? {}), `${tool.name} takes workspace_id`)
     }
     // observe reads the workspace from its handle.
-    for (const tool of tools.filter((t) => !writers.includes(t.name))) {
+    for (const tool of tools.filter((t) => ["observe", "search", "whoami"].includes(t.name))) {
       assert.ok(!("workspace_id" in (tool.inputSchema.properties ?? {})), `${tool.name} takes no workspace_id`)
     }
     for (const tool of tools) {
@@ -292,12 +294,32 @@ test("search returns tagged operations with input schemas and no output schemas"
 
   assert.equal(found[0].name, "runs.list")
   assert.ok(found.length <= 5)
-  assert.deepEqual(Object.keys(found[0]).sort(), ["description", "hints", "input", "name", "needs_workspace_id", "summary"])
+  assert.deepEqual(Object.keys(found[0]).sort(), ["description", "hints", "input", "name", "needs_workspace_id", "summary", "tool"])
   assert.equal(found[0].needs_workspace_id, true)
+  assert.equal(found[0].tool, "call_read")
   assert.ok(!found.some((op) => ["workflows.delete"].includes(op.name as string)), "cli-only stays hidden")
   const input = found[0].input as { properties: Record<string, unknown> }
   assert.ok("status" in input.properties)
 })
+
+test("search names call_write for an operation that changes data", async () => {
+  const result = await tool("search", { query: "start a run" })
+  const found = JSON.parse(result.content[0].text) as { name: string; tool: string }[]
+  assert.equal(found.find((op) => op.name === "runs.start")?.tool, "call_write")
+})
+
+for (const [name, operation, args, other] of [
+  ["call_read", "runs.start", { body: { workflow_id: "6f1d2c3a-0b4e-4c5d-9e8f-1a2b3c4d5e6f", run_input_variables: {} } }, "call_write"],
+  ["call_write", "workflows.list", {}, "call_read"]
+] as const) {
+  test(`${name} refuses ${operation} without sending it and names ${other}`, async () => {
+    apiRequests.length = 0
+    const result = await tool(name, { workspace_id: WORKSPACE, operation, arguments: args })
+    assert.equal(result.isError, true)
+    assert.match(result.content[0].text, new RegExp(`^${operation.replace(".", "\\.")} (only reads|changes) data: call it with ${other}\\. Nothing was sent\\.`))
+    assert.equal(apiRequests.length, 0)
+  })
+}
 
 test("search with no match says so", async () => {
   const result = await tool("search", { query: "zebra" })
@@ -305,9 +327,9 @@ test("search with no match says so", async () => {
   assert.match(result.content[0].text, /No operations match/)
 })
 
-test("call runs an operation with the caller's token and returns its data", async () => {
+test("call_read runs an operation with the caller's token and returns its data", async () => {
   apiRequests.length = 0
-  const result = await tool("call", { workspace_id: WORKSPACE,
+  const result = await tool("call_read", { workspace_id: WORKSPACE,
     operation: "runs.list",
     arguments: { status: "execution.failed", limit: 1 }
   })
@@ -323,17 +345,17 @@ test("call runs an operation with the caller's token and returns its data", asyn
   assert.equal(apiRequests[0].headers["x-workspace-id"], WORKSPACE)
 })
 
-test("call acts in the workspace it is given", async () => {
+test("call_read acts in the workspace it is given", async () => {
   apiRequests.length = 0
   const other = WORKSPACES[1].id
-  const result = await tool("call", { workspace_id: other, operation: "workflows.list" })
+  const result = await tool("call_read", { workspace_id: other, operation: "workflows.list" })
   assert.equal(result.isError, undefined)
   assert.deepEqual(apiRequests.map((r) => [r.path, r.headers["x-workspace-id"]]), [["/workflows", other]])
 })
 
-test("call with a workspace_id that isn't a UUID is an input error naming the field, and sends nothing", async () => {
+test("call_read with a workspace_id that isn't a UUID is an input error naming the field, and sends nothing", async () => {
   apiRequests.length = 0
-  const result = await tool("call", { operation: "workflows.list", workspace_id: "billing" })
+  const result = await tool("call_read", { operation: "workflows.list", workspace_id: "billing" })
   assert.equal(result.isError, true)
   assert.match(result.content[0].text, /Input validation error[\s\S]*workspace_id/)
   assert.equal(apiRequests.length, 0)
@@ -353,9 +375,9 @@ for (const [label, args] of [
   // What the model sent in the prod report: the API's guard 404s any unknown x-workspace-id.
   ["with a made-up workspace_id", { operation: "workspaces.list_mine", workspace_id: "00000000-0000-0000-0000-000000000000" }]
 ] as const) {
-  test(`call workspaces.list_mine ${label} returns the user's workspaces, sent with no x-workspace-id`, async () => {
+  test(`call_read workspaces.list_mine ${label} returns the user's workspaces, sent with no x-workspace-id`, async () => {
     apiRequests.length = 0
-    const result = await tool("call", args)
+    const result = await tool("call_read", args)
     assert.equal(result.isError, undefined, result.content[0].text)
     assert.deepEqual(JSON.parse(result.content[0].text), WORKSPACES)
     assert.equal(apiRequests.length, 1)
@@ -364,9 +386,9 @@ for (const [label, args] of [
   })
 }
 
-test("call of a workspace operation without workspace_id names workspaces.list_mine, and sends nothing", async () => {
+test("call_read of a workspace operation without workspace_id names workspaces.list_mine, and sends nothing", async () => {
   apiRequests.length = 0
-  const result = await tool("call", { operation: "workflows.list" })
+  const result = await tool("call_read", { operation: "workflows.list" })
   assert.equal(result.isError, true)
   assert.match(result.content[0].text, /^workflows\.list acts in a workspace: pass workspace_id\. Call workspaces\.list_mine first/)
   assert.match(result.content[0].text, /whoami tool/)
@@ -375,9 +397,9 @@ test("call of a workspace operation without workspace_id names workspaces.list_m
 
 // The API answers 404 for a workspace the user can't reach, whether or not it exists (PE-2387). The agent
 // must see the status, the code and the message naming the id, and no reconnect hint: signing in again won't help.
-test("call in a workspace the user isn't in passes the API's 404, code and message through", async () => {
+test("call_read in a workspace the user isn't in passes the API's 404, code and message through", async () => {
   const workspace = "0f0e0d0c-0b0a-4908-8706-050403020100"
-  const result = await tool("call", { workspace_id: workspace, operation: "workflows.list" })
+  const result = await tool("call_read", { workspace_id: workspace, operation: "workflows.list" })
   assert.equal(result.isError, true)
   assert.match(
     result.content[0].text,
@@ -386,20 +408,20 @@ test("call in a workspace the user isn't in passes the API's 404, code and messa
   assert.doesNotMatch(result.content[0].text, /Reconnect/)
 })
 
-test("call sends the body for a write", async () => {
+test("call_write sends the body for a write", async () => {
   apiRequests.length = 0
   const body = { workflow_id: "6f1d2c3a-0b4e-4c5d-9e8f-1a2b3c4d5e6f", run_input_variables: { month: "2026-10" } }
-  const result = await tool("call", { workspace_id: WORKSPACE, operation: "runs.start", arguments: { body } })
+  const result = await tool("call_write", { workspace_id: WORKSPACE, operation: "runs.start", arguments: { body } })
 
   const { session_id } = JSON.parse(result.content[0].text)
   assert.match(session_id, /^run_/)
   assert.deepEqual(apiRequests.map((r) => [r.method, r.path, r.body]), [["POST", "/run", body]])
-  const run = await tool("call", { workspace_id: WORKSPACE, operation: "runs.get", arguments: { session_id } })
+  const run = await tool("call_read", { workspace_id: WORKSPACE, operation: "runs.get", arguments: { session_id } })
   assert.equal(JSON.parse(run.content[0].text).status, "execution.queued")
 })
 
-test("call with no content from the API says it is done", async () => {
-  const result = await tool("call", { workspace_id: WORKSPACE,
+test("call_write with no content from the API says it is done", async () => {
+  const result = await tool("call_write", { workspace_id: WORKSPACE,
     operation: "builder.message",
     arguments: { session_id: "b1", body: { message: "Add a login step" } }
   })
@@ -407,27 +429,27 @@ test("call with no content from the API says it is done", async () => {
   assert.match(result.content[0].text, /^Done\./)
 })
 
-test("call refuses an operation not tagged for mcp without sending it", async () => {
+test("call_write refuses an operation not tagged for mcp without sending it", async () => {
   apiRequests.length = 0
   for (const operation of ["workflows.delete", "vault.create", "nope"]) {
-    const result = await tool("call", { workspace_id: WORKSPACE, operation, arguments: { workflow_id: "x" } })
+    const result = await tool("call_write", { workspace_id: WORKSPACE, operation, arguments: { workflow_id: "x" } })
     assert.equal(result.isError, true, operation)
     assert.match(result.content[0].text, new RegExp(`No operation named ${operation}`))
   }
   assert.equal(apiRequests.length, 0)
 })
 
-test("call with arguments that don't fit returns the schema without sending", async () => {
+test("call_read with arguments that don't fit returns the schema without sending", async () => {
   apiRequests.length = 0
-  const result = await tool("call", { workspace_id: WORKSPACE, operation: "runs.get", arguments: { id: "run_8f2c" } })
+  const result = await tool("call_read", { workspace_id: WORKSPACE, operation: "runs.get", arguments: { id: "run_8f2c" } })
 
   assert.equal(result.isError, true)
   assert.match(result.content[0].text, /unknown argument `id`.*missing `session_id`.*Schema:/)
   assert.equal(apiRequests.length, 0)
 })
 
-test("call passes the API's error through", async () => {
-  const notFound = await tool("call", { workspace_id: WORKSPACE, operation: "runs.get", arguments: { session_id: "run_0000" } })
+test("call_read passes the API's error through", async () => {
+  const notFound = await tool("call_read", { workspace_id: WORKSPACE, operation: "runs.get", arguments: { session_id: "run_0000" } })
   assert.equal(notFound.isError, true)
   assert.match(notFound.content[0].text, /runs\.get failed \(404\): Run not found/)
 })
@@ -437,8 +459,8 @@ for (const [token, expected] of [
   ["noprivs", /\(401\): Missing privileges/],
   ["mfa", /\(403\): MFA challenge required/]
 ] as const) {
-  test(`call with token "${token}" says ${expected}`, async () => {
-    const result = await tool("call", { workspace_id: WORKSPACE, operation: "workflows.list" }, token)
+  test(`call_read with token "${token}" says ${expected}`, async () => {
+    const result = await tool("call_read", { workspace_id: WORKSPACE, operation: "workflows.list" }, token)
     assert.equal(result.isError, true)
     assert.match(result.content[0].text, expected)
     if (token !== "expired") assert.doesNotMatch(result.content[0].text, /Reconnect/)
