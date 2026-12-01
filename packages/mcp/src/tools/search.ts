@@ -29,7 +29,7 @@ export async function registerSearch(server: McpServer, tool: ToolContext): Prom
         query: z.string().describe("The task in plain words"),
         limit: z.number().int().min(1).max(10).optional().describe("How many operations to return, default 5")
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false }
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     async ({ query, limit }, ctx) => {
       const found = await strata(tool, ctx).search(query, { limit })
