@@ -21,7 +21,7 @@ export async function registerSearch(server: McpServer, tool: ToolContext): Prom
       description: [
         "Find the CloudCruise API operations that do what the user asked.",
         categories.length ? `Areas: ${categories.join(", ")}.` : "",
-        "Describe the task in plain words, e.g. \"list my workflows\". Each result gives an operation's name, what it does and returns, whether it needs a workspace_id, and the arguments `call` takes. Search before `call`."
+        "Describe the task in plain words, e.g. \"list my workflows\". Each result gives an operation's name, what it does and returns, and the arguments `call` takes. Search before `call`."
       ]
         .filter(Boolean)
         .join(" "),
