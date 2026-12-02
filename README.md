@@ -153,8 +153,9 @@ cloudcruise snapshot test '//input[@name="email"]' --file ./snapshots/page.html
 | `error-codes get <id>` | Get one workspace error code by id |
 | `error-codes create` | Find-or-create an error code by name (`--code`, `--description`, `--enriched-description`, `--action alert\|retry\|pause_workflow\|pause_credential`, or one JSON object via `--file`/`--stdin`, which also takes `retries` and `retry_after`) |
 | `error-codes update <id>` | Update an error code (same flags as create) |
-| `run start <id>` | Start a run, returns session_id immediately (`--debug`, `--input`, `--version`, `--branch <name\|id>`) |
-| `run get <id>` | Get run status and results (poll until terminal) |
+| `run start <id>` | Start a run, returns session_id immediately (`--wait`, `--timeout-seconds`, `--poll-seconds`, `--live-view`, `--debug`, `--input`, `--version`, `--branch <name\|id>`) |
+| `run wait <id>` | Wait for a run to finish, pause, or ask for a decision (exit codes: `0` success, `1` failed/stopped, `7` pending decision, `9` timeout, `15` paused; `--timeout-seconds`, `--poll-seconds`, `--live-view`) |
+| `run get <id>` | Get run status and results (one-shot read) |
 | `run list` | List runs (`--workflow`, `--credential`, `--status`, `--limit`, `--since`) |
 | `run interrupt <id>` | Stop a running session |
 | `run paused` | List paused workflows and credentials, workflows held by a closed run window, and how many runs each holds (`--runs` for their session IDs) |
