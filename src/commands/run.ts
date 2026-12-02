@@ -478,8 +478,22 @@ export function matchPausedContext(
   return { paused: { workflows, credentials }, hint }
 }
 
-const sleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms))
+const PAUSED_ENRICH_CAP_MS = 5000
+
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve()
+      return
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener("abort", done, { once: true })
+    function done() {
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", done)
+      resolve()
+    }
+  })
 
 async function waitForRun(
   client: ApiClient,
@@ -491,116 +505,168 @@ async function waitForRun(
     liveView?: boolean
     announcedDashboardUrl?: boolean
   }
-): Promise<never> {
+): Promise<void> {
   const startedAt = Date.now()
+  const hasDeadline = opts.timeoutMs > 0
   const deadline = startedAt + opts.timeoutMs
   const dashboardUrl = runDashboardUrl(auth.appUrl, auth.baseUrl, sessionId)
   const encodedSessionId = encodeURIComponent(sessionId)
 
+  const deadlineController = hasDeadline ? new AbortController() : undefined
+  const deadlineSignal = deadlineController?.signal
+  const deadlineTimer = deadlineController
+    ? setTimeout(() => deadlineController.abort(), opts.timeoutMs)
+    : undefined
+
   let prev: { status: string; retries: number } | undefined
+  let lastRun: RunWaitSnapshot | undefined
   let liveView: LiveViewConnection | undefined
 
-  for (let tick = 0; ; tick++) {
-    const run = await client.get<RunWaitSnapshot>(`/run/${encodedSessionId}`)
-    const progressLine = formatRunProgressLine(
-      sessionId,
-      run,
-      prev,
-      opts.announcedDashboardUrl ? undefined : dashboardUrl
-    )
-    if (progressLine) process.stderr.write(progressLine)
-    prev = { status: run.status, retries: run.session_retries ?? 0 }
+  const isTimedOut = () => Boolean(deadlineSignal?.aborted || (hasDeadline && Date.now() >= deadline))
 
-    if (opts.liveView && !liveView && shouldFetchLiveView(run)) {
+  const finishTimeout = () => {
+    outputJson({
+      session_id: lastRun?.session_id ?? sessionId,
+      status: lastRun?.status ?? "unknown",
+      attempt: (lastRun?.session_retries ?? 0) + 1,
+      timed_out: true,
+      elapsed_seconds: Math.round((Date.now() - startedAt) / 1000),
+      ...(dashboardUrl ? { dashboard_url: dashboardUrl } : {}),
+      ...(liveView ? { live_view: liveView } : {}),
+      hint: `Run is still in progress. Re-run \`cloudcruise run wait ${sessionId}\` to keep waiting.`
+    })
+    process.exitCode = ExitCode.TIMEOUT
+  }
+
+  try {
+    for (let tick = 0; ; tick++) {
+      let run: RunWaitSnapshot
       try {
-        const conn = await client.get<LiveViewConnection>(`/live/sessions/${encodedSessionId}/connection`)
-        if (conn && typeof conn.url === "string" && conn.url) {
-          liveView = conn
-          process.stderr.write(`live view: ${conn.url} (single-use token)\n`)
-        }
-      } catch {
-        // Browser/DCV session may still be attaching; retry on a later active tick.
-      }
-    }
-
-    let pendingDecision: Record<string, unknown> | null = null
-    if (shouldCheckPendingDecision(run)) {
-      try {
-        const res = await client.get<PendingDecisionResponse>(buildPendingDecisionPath(sessionId))
-        if (res && res.decision && typeof res.decision === "object") {
-          pendingDecision = res.decision
-        }
-      } catch {
-        // Best-effort: older backends or transient decision-endpoint errors must not abort the wait.
-      }
-    }
-
-    const outcome = classifyRunWaitState(run, pendingDecision)
-    if (outcome) {
-      if (outcome.kind === "success" || outcome.kind === "failed") {
-        outputJson(outcome.json)
-        process.exit(outcome.exitCode)
-      }
-      if (outcome.kind === "decision") {
-        const decisionId =
-          typeof outcome.decision.decision_id === "string" && outcome.decision.decision_id
-            ? outcome.decision.decision_id
-            : undefined
-        outputJson({
-          session_id: run.session_id ?? sessionId,
-          status: run.status,
-          attempt: (run.session_retries ?? 0) + 1,
-          waiting_for: "decision",
-          decision: outcome.decision,
-          ...(dashboardUrl ? { dashboard_url: dashboardUrl } : {}),
-          ...(liveView ? { live_view: liveView } : {}),
-          hint: decisionId
-            ? `Answer with \`cloudcruise run answer-decision ${sessionId} --decision-id ${decisionId} ...\`, then run \`cloudcruise run wait ${sessionId}\` again.`
-            : `Answer with \`cloudcruise run answer-decision ${sessionId} --decision-id <decision_id> ...\`, then run \`cloudcruise run wait ${sessionId}\` again.`
+        run = await client.get<RunWaitSnapshot>(`/run/${encodedSessionId}`, {
+          signal: deadlineSignal
         })
-        process.exit(outcome.exitCode)
+      } catch (err: unknown) {
+        if (isTimedOut()) {
+          finishTimeout()
+          return
+        }
+        throw err
       }
-      if (outcome.kind === "paused") {
-        let pausedContext: ReturnType<typeof matchPausedContext> | undefined
+      lastRun = run
+
+      const progressLine = formatRunProgressLine(
+        sessionId,
+        run,
+        prev,
+        opts.announcedDashboardUrl ? undefined : dashboardUrl
+      )
+      if (progressLine) process.stderr.write(progressLine)
+      prev = { status: run.status, retries: run.session_retries ?? 0 }
+
+      if (opts.liveView && !liveView && shouldFetchLiveView(run) && !isTimedOut()) {
         try {
-          const pausedData = await client.get<PausedResourcesResponse>("/runs/paused")
-          pausedContext = matchPausedContext(sessionId, run.workflow_id, pausedData)
+          const conn = await client.get<LiveViewConnection>(
+            `/live/sessions/${encodedSessionId}/connection`,
+            { signal: deadlineSignal }
+          )
+          if (conn && typeof conn.url === "string" && conn.url) {
+            liveView = conn
+            process.stderr.write(`live view: ${conn.url} (single-use token)\n`)
+          }
         } catch {
-          // Best-effort enrichment — still report execution.paused with exit 15.
+          // Browser/DCV session may still be attaching, or the wait deadline elapsed.
         }
-        outputJson({
-          session_id: run.session_id ?? sessionId,
-          status: run.status,
-          attempt: (run.session_retries ?? 0) + 1,
-          ...(dashboardUrl ? { dashboard_url: dashboardUrl } : {}),
-          ...(pausedContext ? { paused: pausedContext.paused } : {}),
-          hint:
-            pausedContext?.hint ??
-            "Run is paused. Inspect with `cloudcruise run paused` and unpause with `cloudcruise run unpause` only when asked."
-        })
-        process.exit(outcome.exitCode)
+      }
+
+      let pendingDecision: Record<string, unknown> | null = null
+      if (shouldCheckPendingDecision(run) && !isTimedOut()) {
+        try {
+          const res = await client.get<PendingDecisionResponse>(
+            buildPendingDecisionPath(sessionId),
+            { signal: deadlineSignal }
+          )
+          if (res && res.decision && typeof res.decision === "object") {
+            pendingDecision = res.decision
+          }
+        } catch {
+          // Best-effort: older backends, transient errors, or wait deadline must not abort the wait.
+        }
+      }
+
+      const outcome = classifyRunWaitState(run, pendingDecision)
+      if (outcome) {
+        if (outcome.kind === "success" || outcome.kind === "failed") {
+          outputJson(outcome.json)
+          process.exitCode = outcome.exitCode
+          return
+        }
+        if (outcome.kind === "decision") {
+          const decisionId =
+            typeof outcome.decision.decision_id === "string" && outcome.decision.decision_id
+              ? outcome.decision.decision_id
+              : undefined
+          outputJson({
+            session_id: run.session_id ?? sessionId,
+            status: run.status,
+            attempt: (run.session_retries ?? 0) + 1,
+            waiting_for: "decision",
+            decision: outcome.decision,
+            ...(dashboardUrl ? { dashboard_url: dashboardUrl } : {}),
+            ...(liveView ? { live_view: liveView } : {}),
+            hint: decisionId
+              ? `Answer with \`cloudcruise run answer-decision ${sessionId} --decision-id ${decisionId} ...\`, then run \`cloudcruise run wait ${sessionId}\` again.`
+              : `Answer with \`cloudcruise run answer-decision ${sessionId} --decision-id <decision_id> ...\`, then run \`cloudcruise run wait ${sessionId}\` again.`
+          })
+          process.exitCode = outcome.exitCode
+          return
+        }
+        if (outcome.kind === "paused") {
+          let pausedContext: ReturnType<typeof matchPausedContext> | undefined
+          const enrichMs = hasDeadline
+            ? Math.min(Math.max(deadline - Date.now(), 0), PAUSED_ENRICH_CAP_MS)
+            : PAUSED_ENRICH_CAP_MS
+          if (enrichMs > 0) {
+            try {
+              const pausedData = await client.get<PausedResourcesResponse>("/runs/paused", {
+                signal: AbortSignal.timeout(enrichMs)
+              })
+              pausedContext = matchPausedContext(sessionId, run.workflow_id, pausedData)
+            } catch {
+              // Best-effort enrichment — still report execution.paused with exit 15.
+            }
+          }
+          outputJson({
+            session_id: run.session_id ?? sessionId,
+            status: run.status,
+            attempt: (run.session_retries ?? 0) + 1,
+            ...(dashboardUrl ? { dashboard_url: dashboardUrl } : {}),
+            ...(pausedContext ? { paused: pausedContext.paused } : {}),
+            hint:
+              pausedContext?.hint ??
+              "Run is paused. Inspect with `cloudcruise run paused` and unpause with `cloudcruise run unpause` only when asked."
+          })
+          process.exitCode = outcome.exitCode
+          return
+        }
+      }
+
+      const remaining = deadline - Date.now()
+      if (isTimedOut() || remaining <= 0) {
+        finishTimeout()
+        return
+      }
+
+      const delayMs =
+        opts.pollMs ??
+        DEFAULT_RUN_WAIT_BACKOFF_MS[Math.min(tick, DEFAULT_RUN_WAIT_BACKOFF_MS.length - 1)]
+      await sleep(Math.min(delayMs, remaining), deadlineSignal)
+      if (isTimedOut()) {
+        finishTimeout()
+        return
       }
     }
-
-    const remaining = deadline - Date.now()
-    if (remaining <= 0) {
-      outputJson({
-        session_id: run.session_id ?? sessionId,
-        status: run.status,
-        attempt: (run.session_retries ?? 0) + 1,
-        timed_out: true,
-        elapsed_seconds: Math.round((Date.now() - startedAt) / 1000),
-        ...(dashboardUrl ? { dashboard_url: dashboardUrl } : {}),
-        ...(liveView ? { live_view: liveView } : {}),
-        hint: `Run is still in progress. Re-run \`cloudcruise run wait ${sessionId}\` to keep waiting.`
-      })
-      process.exit(ExitCode.TIMEOUT)
-    }
-
-    const delayMs =
-      opts.pollMs ??
-      DEFAULT_RUN_WAIT_BACKOFF_MS[Math.min(tick, DEFAULT_RUN_WAIT_BACKOFF_MS.length - 1)]
-    await sleep(Math.min(delayMs, remaining))
+  } finally {
+    if (deadlineTimer !== undefined) clearTimeout(deadlineTimer)
   }
 }
 

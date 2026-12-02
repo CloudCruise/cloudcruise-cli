@@ -507,13 +507,24 @@ test("run wait exits 9 (TIMEOUT) with compact JSON and re-arm hint when the time
   }
 })
 
-test("run wait --live-view retries past an initial 404, mints once once active, logs to stderr, and includes live_view on timeout", async () => {
+test("run wait --live-view retries past an initial 404, mints once once active, logs to stderr, and includes live_view on decision", async () => {
   let liveViewAttempts = 0
+  let runGets = 0
   const { baseUrl, server } = await startServer((req) => {
     if (req.url === "/run/sess_lv") {
+      runGets++
       return { body: { session_id: "sess_lv", status: "execution.start", finalized_at: null, session_retries: 0 } }
     }
     if (req.url === "/run/sess_lv/decision/pending") {
+      // End deterministically on tick 3 (after attempt 2 minted live_view) so we also verify no 3rd mint happens.
+      if (runGets >= 3) {
+        return {
+          body: {
+            decision: { decision_id: "dec_after_lv", question: "Continue?" },
+            answered_decision_id: null
+          }
+        }
+      }
       return { body: { decision: null, answered_decision_id: null } }
     }
     if (req.url === "/live/sessions/sess_lv/connection") {
@@ -541,15 +552,92 @@ test("run wait --live-view retries past an initial 404, mints once once active, 
       "--poll-seconds",
       "0.01",
       "--timeout-seconds",
-      "0.06",
+      "5",
       "--base-url",
       baseUrl
     ])
-    assert.equal(result.code, ExitCode.TIMEOUT)
+    assert.equal(result.code, ExitCode.AWAITING_HUMAN_INPUT)
     assert.equal(liveViewAttempts, 2)
     assert.match(result.stderr, /live view: https:\/\/dcv\.example\.test\/\?authToken=tok_1#console-1/)
     const out = JSON.parse(result.stdout)
     assert.equal(out.live_view.url, "https://dcv.example.test/?authToken=tok_1#console-1")
+    assert.equal(out.decision.decision_id, "dec_after_lv")
+  } finally {
+    server.close()
+  }
+})
+
+test("run wait aborts stalled HTTP requests when --timeout-seconds elapses and still returns timeout JSON at exit 9", async () => {
+  let runGets = 0
+  const server = createServer((req, res) => {
+    if (req.url === "/run/sess_stall") {
+      runGets++
+      if (runGets === 1) {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ session_id: "sess_stall", status: "execution.start", finalized_at: null }))
+        return
+      }
+      // Leave subsequent requests hanging until client aborts.
+      return
+    }
+    if (req.url === "/run/sess_stall/decision/pending") {
+      // Leave optional decision request hanging until client aborts.
+      return
+    }
+    res.writeHead(404, { "content-type": "application/json" })
+    res.end(JSON.stringify({}))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const { port } = server.address() as AddressInfo
+  const baseUrl = `http://127.0.0.1:${port}`
+
+  try {
+    const started = Date.now()
+    const result = await runCli([
+      "run",
+      "wait",
+      "sess_stall",
+      "--poll-seconds",
+      "0.01",
+      "--timeout-seconds",
+      "0.15",
+      "--base-url",
+      baseUrl
+    ])
+    const elapsed = Date.now() - started
+    assert.equal(result.code, ExitCode.TIMEOUT)
+    assert.ok(elapsed < 3000, `expected stalled request to abort near timeout, took ${elapsed}ms`)
+    const out = JSON.parse(result.stdout)
+    assert.equal(out.session_id, "sess_stall")
+    assert.equal(out.status, "execution.start")
+    assert.equal(out.timed_out, true)
+  } finally {
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test("run wait flushes large piped run results completely without truncating stdout", async () => {
+  const bigValue = "x".repeat(300_000)
+  const { baseUrl, server } = await startServer((req) => {
+    if (req.url === "/run/sess_big") {
+      return {
+        body: {
+          session_id: "sess_big",
+          status: "execution.success",
+          finalized_at: "2026-12-01T00:00:05Z",
+          data: { payload: bigValue }
+        }
+      }
+    }
+    return { status: 404, body: {} }
+  })
+
+  try {
+    const result = await runCli(["run", "wait", "sess_big", "--base-url", baseUrl])
+    assert.equal(result.code, ExitCode.SUCCESS)
+    const out = JSON.parse(result.stdout)
+    assert.equal(out.data.payload.length, bigValue.length)
   } finally {
     server.close()
   }

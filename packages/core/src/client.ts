@@ -84,10 +84,11 @@ export class StrataClient {
     }
   }
 
-  async get<T = unknown>(path: string): Promise<T> {
+  async get<T = unknown>(path: string, options?: { signal?: AbortSignal }): Promise<T> {
     const res = await fetch(this.url(path), {
       method: "GET",
-      headers: this.headers()
+      headers: this.headers(),
+      signal: options?.signal
     })
     if (!res.ok) {
       throw await ApiError.from("GET", path, res)
