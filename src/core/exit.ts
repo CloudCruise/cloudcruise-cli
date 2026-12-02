@@ -21,7 +21,8 @@ export const ExitCode = {
   SKILLS_INCOMPATIBLE: 11,
   USAGE_LIMIT: 12,
   VERSION_CONFLICT: 13,
-  MERGE_CONFLICTS: 14
+  MERGE_CONFLICTS: 14,
+  RUN_PAUSED: 15
 } as const
 
 export type ExitCodeValue = (typeof ExitCode)[keyof typeof ExitCode]

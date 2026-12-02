@@ -4,6 +4,8 @@
 
 ### Added
 
+- `run wait <session_id>` waits for a run to finish, pause, or ask for a recovery decision, polling `GET /run/{session_id}` (and `GET /run/{session_id}/decision/pending` while active) with 1, 2, 5, then 10s backoff (override with `--poll-seconds`, cap with `--timeout-seconds`, default 90s). Progress transitions go to stderr and stdout is always one JSON object. Exit codes encode the outcome: `0` (`execution.success`), `1` (`execution.failed` / `execution.stopped`), `7` (pending Decision Required, with the decision payload and `run answer-decision` hint), `9` (timed out still running), and `15` (`execution.paused`, enriched from `GET /runs/paused` including `resumes_at` for run-window holds). `--live-view` mints a single-use DCV live-view link once the browser starts.
+- `run start <workflow_id> --wait` starts a run and waits using the same exit-code contract as `run wait` (accepting `--timeout-seconds`, `--poll-seconds`, and `--live-view`).
 - MCP `search` results carry `needs_workspace_id`. Strata reads it from the operation's `x-strata-scope` (`workspace` or `user`) as `Operation.scope`; a missing or unknown scope reads as `workspace`. `call` from a bearer client with no workspace throws `CallError` kind `workspace_required` for a workspace operation.
 
 ### Fixed

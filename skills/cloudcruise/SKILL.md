@@ -5,7 +5,7 @@ description: CloudCruise CLI reference for building, editing, and debugging Clou
 
 # CloudCruise CLI
 
-Command-line tool for managing CloudCruise workflows and runs. All output is JSON to stdout; errors go to stderr — consume stdout only, never merge with `2>&1` when parsing, and branch `builder status` poll loops on exit codes rather than matching strings in the JSON (`run get` exits 0 for every run state, so run polls match `status` against the Run statuses table).
+Command-line tool for managing CloudCruise workflows and runs. All output is JSON to stdout; errors and progress go to stderr — consume stdout only, never merge with `2>&1` when parsing, and branch `builder status` / `run wait` loops on exit codes rather than matching strings in the JSON (`run get` exits 0 for every run state).
 
 ## Setup
 
@@ -138,18 +138,15 @@ cloudcruise workflows update <workflow_id> --file rollback.json --force --versio
 
 ```bash
 # 1. Start with a minimal workflow: START (target URL) → END
-#    Run with --debug to capture a snapshot of the landing page
-#    run start returns { session_id } immediately; poll run get until the status is terminal
-cloudcruise run start <workflow_id> --input '{}' --debug
-cloudcruise run get <session_id>
+#    Run with --debug --wait to capture a snapshot of the landing page and wait for completion
+cloudcruise run start <workflow_id> --input '{}' --debug --wait
 
 # 2. Discover elements → validate → add nodes → run again → repeat
 cloudcruise snapshot suggest <session_id> <end_node_id>
 cloudcruise snapshot test "//input[@name='email']" <session_id> <end_node_id>
 # Edit workflow.json, push and keep the new version as the working copy:
 #   cloudcruise workflows update <workflow_id> --file workflow.json --version-note "..." > next.json && mv next.json workflow.json
-cloudcruise run start <workflow_id> --input '{}' --debug
-cloudcruise run get <session_id>   # poll until terminal
+cloudcruise run start <workflow_id> --input '{}' --debug --wait
 # On success: inspect END node's snapshot for the next page state.
 # On failure: inspect the failed node's snapshot (see Debug Snapshots).
 ```
@@ -252,13 +249,16 @@ cloudcruise utils uuid --count 5    # Generate multiple UUIDs
 
 ```bash
 cloudcruise run start <workflow_id>                          # Start run, returns { session_id } immediately (non-blocking)
+cloudcruise run start <workflow_id> --wait                   # Start run and wait until terminal, decision, paused, or timeout (same contract as run wait)
 cloudcruise run start <workflow_id> --debug                  # Start with debug snapshots on every node + network traffic recording
 cloudcruise run start <workflow_id> --dry-run                # Run but skip final submit/save actions (nodes marked end_here_on_dry_run)
 cloudcruise run start <workflow_id> --no-notifications       # Suppress workspace run notifications (Slack/email) for this run
 cloudcruise run start <workflow_id> --input '{"key":"val"}'  # Start with input variables
 cloudcruise run start <workflow_id> --version "^2.1.0"       # Run the highest tagged release matching a version or range
 cloudcruise run start <workflow_id> --branch <branch_id>     # Run a branch's head (default: the default branch's head)
-cloudcruise run get <session_id>                             # Get run status, errors, screenshots, output (poll until status is terminal, see Run statuses)
+cloudcruise run wait <session_id>                            # Wait for completion, pending decision, pause, or timeout (default 90s; exit code encodes outcome)
+cloudcruise run wait <session_id> --timeout-seconds 180 --live-view # Longer wait + mint single-use live-view URL to stderr once browser starts
+cloudcruise run get <session_id>                             # One-shot read of run status, errors, screenshots, output (always exits 0)
 cloudcruise run list --workflow <id> --status execution.failed --since 7d --limit 50 # List runs with filters (--status takes a run status below)
 cloudcruise run interrupt <session_id>                       # Stop a running session
 cloudcruise run paused                                       # List paused workflows/credentials and run-window holds, with the reason, a credential_id and held_runs
@@ -281,17 +281,24 @@ cloudcruise run network <session_id>                         # All recorded netw
 
 These differ from `builder status` values: runs never report `completed`, `error` or `interrupted`.
 
+**Waiting for a run (`run wait` / `run start --wait`).** Prefer `run wait` over manual `sleep` + `run get` loops. It polls `GET /run/<id>` (with 1/2/5/10s backoff, waiting for `finalized_at` so retries aren't misread as failures), checks `GET /run/<id>/decision/pending` while active, logs transitions to `stderr`, prints one JSON object to `stdout`, and branches on exit code:
+
+- `0` (`execution.success`) — stdout is the final run JSON (`data`, `file_urls`, …)
+- `1` (`execution.failed` / `execution.stopped`) — stdout is the final run JSON (`errors`, `screenshot_urls`, …)
+- `7` (pending Decision Required) — stdout is `{ session_id, waiting_for: "decision", decision, hint }`; relay/answer with `cloudcruise run answer-decision`, then re-run `cloudcruise run wait <session_id>`
+- `9` (timed out still running, default 90s) — stdout is `{ session_id, status, attempt, timed_out: true, hint }`; re-run `cloudcruise run wait <session_id>` to keep waiting
+- `15` (`execution.paused`) — stdout is `{ session_id, status, paused, hint }` (enriched from `run paused`, including `resumes_at` for `run_window` holds)
+
 ```bash
-S=$(cloudcruise run start <workflow_id> --input '{}' | jq -er .session_id) || exit 1
-for i in $(seq 1 60); do
-  st=$(cloudcruise run get "$S" | jq -er .status) || break
-  case "$st" in
-    execution.success|execution.failed|execution.stopped) break ;;
-    execution.paused) echo "run paused"; break ;;
-  esac
-  sleep 10
-done
-echo "$st"
+out=$(cloudcruise run start <workflow_id> --input '{}' --wait)
+rc=$?
+case $rc in
+  0) echo "$out" | jq .data ;;                         # succeeded
+  1) echo "$out" | jq .errors ;;                       # failed or stopped
+  7) echo "decision needed: $out" ;;                   # answer with `run answer-decision`, then `run wait`
+  9) echo "still running; re-run: cloudcruise run wait $(echo "$out" | jq -r .session_id)" ;;
+  15) echo "paused: $(echo "$out" | jq -r .hint)" ;;   # tell the user why it is held
+esac
 ```
 
 **Stopping a run early (testing part of a workflow).** To test only up to a point in a long workflow without modifying the graph or forking a trial branch, run the branch with `--debug` (plus `--dry-run --no-notifications` as appropriate) and check `screenshot_urls[].node_id` while polling `run get <session_id>` to see where execution is. Because snapshots are captured when a node starts, seeing the node right after the section under test in `screenshot_urls` confirms the prior step finished. Call `cloudcruise run interrupt <session_id>` (verifying it succeeds) as soon as that node appears — and also on any non-terminal exit (poll timeout, `run get` failure, or `execution.paused`) so the run is not left running or auto-resuming unattended. Interrupting ends the run as `execution.stopped` without executing downstream nodes or firing `execution.success` handoffs, while keeping all `--debug` snapshots captured so far. Because polling has a few-second race window, use `run interrupt` when there is runway before any irreversible submit; right before a final submit, rely on `end_here_on_dry_run: true` + `--dry-run` as the hard stop.
@@ -551,9 +558,7 @@ cloudcruise run get <session_id>
 cloudcruise workflows get <workflow_id> > workflow.json
 
 # 2. Reproduce with snapshots (failed runs often lack them)
-#    run start returns { session_id } immediately; poll run get until the status is terminal
-cloudcruise run start <workflow_id> --input '{}' --debug
-cloudcruise run get <new_session_id>
+cloudcruise run start <workflow_id> --input '{}' --debug --wait
 
 # 3. Inspect the failed node (see Debug Snapshots for timing details)
 cloudcruise snapshot fetch <new_session_id> <failed_node_id>
@@ -563,9 +568,8 @@ cloudcruise snapshot test "<new_xpath>" <new_session_id> <failed_node_id>
 # 4. Fix and push
 cloudcruise workflows update <workflow_id> --file workflow.json --version-note "Fixed XPath for submit button"
 
-# 5. Verify (run start returns { session_id }; poll run get until terminal)
-cloudcruise run start <workflow_id> --input '{}'
-cloudcruise run get <new_session_id>
+# 5. Verify
+cloudcruise run start <workflow_id> --input '{}' --wait
 ```
 
 ## Debug Snapshots
@@ -599,7 +603,7 @@ Noise (preflights, analytics, assets) is filtered unless `--include-noise`. `com
 ## Key Details
 
 - `run get` returns: status, data (the output), errors (with node_id, error_code, llm_error_category, llm_error_description), screenshot_urls (with node_id)
-- `run start` returns `{ session_id }` immediately and does not block or stream. Poll `run get <session_id>` until `status` is `execution.success`, `execution.failed` or `execution.stopped` (see Run statuses).
+- `run start` returns `{ session_id }` immediately unless `--wait` is passed. Use `run start --wait` or `run wait <session_id>` (instead of hand-rolling `run get` loops) so retries, pending decisions (exit 7), pauses (exit 15), and timeouts (exit 9) are handled automatically.
 - `run list --since` accepts duration strings: `24h`, `7d`, `30m`; without `--since`, the API defaults to the last 24 hours
 - `run errors --since` accepts duration strings: `24h`, `7d`, `30m`
 - `workflows update` requires: nodes, edges, name, input_schema, output_schema, max_retries. Keep all other fields from the GET response (e.g., description, enable_xpath_recovery, proxy_setting, version_id).
