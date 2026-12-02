@@ -1,14 +1,16 @@
 import { test, beforeEach, afterEach } from "node:test"
 import assert from "node:assert/strict"
 import { createServer } from "node:net"
+import { spawn } from "node:child_process"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   resolveOAuthSettings,
   decodeAccessToken,
   mergeRefreshedOAuthTokens,
-  fetchMfaFactors,
-  challengeMfaFactor,
-  verifyMfaChallenge,
   runBrowserAuthFlow,
+  MFA_NOT_PASSED_MESSAGE,
   type OAuthSettings,
 } from "../dist/src/core/oauth.js"
 
@@ -16,8 +18,6 @@ import {
 
 const PROD_ISSUER = "https://hrcczpkvvknatvtuwksw.supabase.co/auth/v1"
 const STAGING_ISSUER = "https://pzxtgorsekxsydltstsb.supabase.co/auth/v1"
-const PROD_KEY = "sb_publishable_KhdyLTPNx1GZjxjmh--VBg_kUaADMek"
-const STAGING_KEY = "sb_publishable_YkTsnwUXuylAHRfk6hZuGw_rs8Kz1zB"
 
 function b64url(input: string): string {
   return Buffer.from(input)
@@ -53,7 +53,6 @@ const OAUTH_ENV_KEYS = [
   "CLOUDCRUISE_OAUTH_ISSUER",
   "CLOUDCRUISE_OAUTH_CLIENT_ID",
   "CLOUDCRUISE_BASE_URL",
-  "CLOUDCRUISE_OAUTH_ANON_KEY",
   "CLOUDCRUISE_OAUTH_SCOPE",
   "CLOUDCRUISE_ENV",
   "CLOUDCRUISE_OAUTH_TOKEN_AUTH_METHOD",
@@ -145,51 +144,6 @@ test("mergeRefreshedOAuthTokens clears stale expiry when response omits expires_
   assert.equal(merged.expiresAt, undefined)
 })
 
-// ---- resolveOAuthSettings: anon-key resolution -----------------------------
-
-test("resolveOAuthSettings uses the built-in anon key for the prod issuer", () => {
-  const s = resolveOAuthSettings({ ...baseOpts, issuer: PROD_ISSUER })
-  assert.equal(s.anonKey, PROD_KEY)
-})
-
-test("resolveOAuthSettings uses the built-in anon key for the staging issuer", () => {
-  const s = resolveOAuthSettings({ ...baseOpts, issuer: STAGING_ISSUER })
-  assert.equal(s.anonKey, STAGING_KEY)
-})
-
-test("resolveOAuthSettings leaves anonKey undefined for an unknown issuer", () => {
-  const s = resolveOAuthSettings({
-    ...baseOpts,
-    issuer: "https://custom.example.com/auth/v1",
-  })
-  assert.equal(s.anonKey, undefined)
-})
-
-test("explicit --anon-key overrides the built-in key", () => {
-  const s = resolveOAuthSettings({
-    ...baseOpts,
-    issuer: PROD_ISSUER,
-    anonKey: "sb_publishable_override",
-  })
-  assert.equal(s.anonKey, "sb_publishable_override")
-})
-
-test("CLOUDCRUISE_OAUTH_ANON_KEY overrides the built-in key, opts overrides env", () => {
-  process.env.CLOUDCRUISE_OAUTH_ANON_KEY = "sb_publishable_env"
-  assert.equal(
-    resolveOAuthSettings({ ...baseOpts, issuer: PROD_ISSUER }).anonKey,
-    "sb_publishable_env",
-  )
-  assert.equal(
-    resolveOAuthSettings({
-      ...baseOpts,
-      issuer: PROD_ISSUER,
-      anonKey: "sb_publishable_opt",
-    }).anonKey,
-    "sb_publishable_opt",
-  )
-})
-
 // ---- resolveOAuthSettings: built-in endpoint defaults ----------------------
 
 test("resolveOAuthSettings defaults to the bundled prod endpoints with no opts/env", () => {
@@ -197,7 +151,7 @@ test("resolveOAuthSettings defaults to the bundled prod endpoints with no opts/e
   assert.equal(s.issuer, PROD_ISSUER)
   assert.equal(s.clientId, "9bc36be8-60c1-4138-94d7-e5d9a9659e2b")
   assert.equal(s.baseUrl, "https://api.cloudcruise.com")
-  assert.equal(s.anonKey, PROD_KEY)
+  assert.equal("anonKey" in s, false)
 })
 
 test("explicit --issuer/--client-id/--base-url override the bundled defaults", () => {
@@ -255,8 +209,8 @@ test("an unknown --env without an explicit issuer is rejected", () => {
 })
 
 test("an overridden issuer never inherits production's clientId/baseUrl", () => {
-  // The staging issuer's anon key is bundled (pre-existing), but its clientId and
-  // baseUrl are NOT — so it must error rather than graft production's onto it.
+  // The staging issuer's clientId and baseUrl are not bundled, so it must
+  // error rather than graft production's onto it.
   assert.throws(
     () => resolveOAuthSettings({ issuer: STAGING_ISSUER }),
     /requires --issuer and --client-id|requires --base-url/,
@@ -270,132 +224,49 @@ test("a custom issuer requires explicit client-id/base-url (no prod grafting)", 
   )
 })
 
-// ---- GoTrue MFA helpers (mocked fetch) -------------------------------------
+// ---- runBrowserAuthFlow integration (server + mocked GoTrue and API) -------
 
-const realFetch = globalThis.fetch
-afterEach(() => {
-  globalThis.fetch = realFetch
-})
-
-const helperSettings = { issuer: STAGING_ISSUER, anonKey: STAGING_KEY }
-
-test("fetchMfaFactors sends the apikey + bearer and returns factors", async () => {
-  let seen: { url: string; headers: Headers } | null = null
-  globalThis.fetch = (async (url: string, init: RequestInit) => {
-    seen = { url: String(url), headers: new Headers(init.headers) }
-    return new Response(
-      JSON.stringify({
-        factors: [{ id: "f1", factor_type: "totp", status: "verified" }],
-      }),
-      { status: 200 },
-    )
-  }) as typeof fetch
-
-  const factors = await fetchMfaFactors(helperSettings, "tok-123")
-  assert.equal(factors.length, 1)
-  assert.equal(factors[0].id, "f1")
-  assert.equal(seen!.url, `${STAGING_ISSUER}/user`)
-  assert.equal(seen!.headers.get("apikey"), STAGING_KEY)
-  assert.equal(seen!.headers.get("authorization"), "Bearer tok-123")
-})
-
-test("fetchMfaFactors throws on a non-ok response (drives fail-closed)", async () => {
-  globalThis.fetch = (async () =>
-    new Response("nope", { status: 500 })) as typeof fetch
-  await assert.rejects(() => fetchMfaFactors(helperSettings, "tok"), /500/)
-})
-
-test("fetchMfaFactors throws when no anon key is configured", async () => {
-  await assert.rejects(
-    () => fetchMfaFactors({ issuer: STAGING_ISSUER }, "tok"),
-    /anon key/i,
-  )
-})
-
-test("challengeMfaFactor posts to the factor and returns the challenge id", async () => {
-  let seenUrl = ""
-  globalThis.fetch = (async (url: string) => {
-    seenUrl = String(url)
-    return new Response(JSON.stringify({ id: "chal-1" }), { status: 200 })
-  }) as typeof fetch
-  const id = await challengeMfaFactor(helperSettings, "tok", "f1")
-  assert.equal(id, "chal-1")
-  assert.equal(seenUrl, `${STAGING_ISSUER}/factors/f1/challenge`)
-})
-
-test("verifyMfaChallenge posts challenge_id + code and returns the token response", async () => {
-  let body: unknown = null
-  globalThis.fetch = (async (_url: string, init: RequestInit) => {
-    body = JSON.parse(String(init.body))
-    return new Response(
-      JSON.stringify({
-        access_token: makeJwt({ aal: "aal2" }),
-        refresh_token: "r2",
-        expires_in: 3600,
-      }),
-      { status: 200 },
-    )
-  }) as typeof fetch
-  const res = await verifyMfaChallenge(helperSettings, "tok", "f1", "chal-1", "123456")
-  assert.deepEqual(body, { challenge_id: "chal-1", code: "123456" })
-  assert.equal(decodeAccessToken(res.access_token).aal, "aal2")
-})
-
-test("verifyMfaChallenge throws on a non-ok response", async () => {
-  globalThis.fetch = (async () =>
-    new Response(JSON.stringify({ error: "bad" }), { status: 422 })) as typeof fetch
-  await assert.rejects(
-    () => verifyMfaChallenge(helperSettings, "tok", "f1", "chal-1", "000000"),
-    /422/,
-  )
-})
-
-// ---- runBrowserAuthFlow integration (server + mocked GoTrue) ---------------
-
-interface GoTrueMock {
-  factorsStatus?: number
-  factors?: unknown
+interface FlowMock {
+  aal: "aal1" | "aal2"
+  // Response of the CloudCruise API's GET /me/workspaces.
+  workspaces?: { status: number; body: unknown } | "network-error"
 }
 
-// Routes GoTrue calls to canned responses while letting localhost requests
-// (the test driving the callback server) hit the real fetch.
-function mockGoTrue(issuer: string, cfg: GoTrueMock): () => void {
+// Routes GoTrue and API calls to canned responses while letting localhost
+// requests (the test driving the callback server) hit the real fetch. GoTrue's
+// /user and /factors routes fail the test: login must never call them.
+function mockBackends(settings: OAuthSettings, cfg: FlowMock) {
   const real = globalThis.fetch
+  const calls: string[] = []
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     const u = String(url)
-    if (!u.startsWith(issuer)) return real(url as never, init)
-    if (u.endsWith("/oauth/token")) {
-      return new Response(
-        JSON.stringify({
-          access_token: makeJwt({ aal: "aal1", sub: "u1" }),
-          refresh_token: "r1",
-          expires_in: 3600,
-        }),
-        { status: 200 },
-      )
+    if (u.startsWith(settings.issuer)) {
+      calls.push(u)
+      if (u.endsWith("/oauth/token")) {
+        return new Response(
+          JSON.stringify({
+            access_token: makeJwt({ aal: cfg.aal, sub: "u1" }),
+            refresh_token: "r1",
+            expires_in: 3600,
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response("unexpected GoTrue call", { status: 500 })
     }
-    if (u.endsWith("/user")) {
-      return new Response(JSON.stringify(cfg.factors ?? { factors: [] }), {
-        status: cfg.factorsStatus ?? 200,
-      })
+    if (u.startsWith(settings.baseUrl)) {
+      calls.push(u)
+      const w = cfg.workspaces ?? { status: 200, body: [] }
+      if (w === "network-error") throw new TypeError("fetch failed")
+      return new Response(JSON.stringify(w.body), { status: w.status })
     }
-    if (u.endsWith("/challenge")) {
-      return new Response(JSON.stringify({ id: "chal-1" }), { status: 200 })
-    }
-    if (u.endsWith("/verify")) {
-      return new Response(
-        JSON.stringify({
-          access_token: makeJwt({ aal: "aal2", sub: "u1" }),
-          refresh_token: "r2",
-          expires_in: 3600,
-        }),
-        { status: 200 },
-      )
-    }
-    return new Response("unexpected", { status: 404 })
+    return real(url as never, init)
   }) as typeof fetch
-  return () => {
-    globalThis.fetch = real
+  return {
+    calls,
+    restore: () => {
+      globalThis.fetch = real
+    },
   }
 }
 
@@ -409,85 +280,96 @@ async function makeSettings(): Promise<OAuthSettings> {
     baseUrl: "https://api.example.com",
     redirectUri: `http://127.0.0.1:${port}/callback`,
     scope: "email",
-    anonKey: STAGING_KEY,
   }
 }
 
-const NONCE_RE = /body:\s*JSON\.stringify\(\{\s*code:\s*code,\s*nonce:\s*"([^"]+)"/
+function assertNoGoTrueMfaCalls(calls: string[]) {
+  for (const u of calls) {
+    assert.ok(!u.endsWith("/user"), `login called GoTrue /user: ${u}`)
+    assert.ok(!u.includes("/factors"), `login called GoTrue /factors: ${u}`)
+  }
+}
 
-test("runBrowserAuthFlow: non-MFA user resolves an aal1 token, no OTP page", async () => {
+test("runBrowserAuthFlow: aal2 token resolves with no MFA check", async () => {
   const settings = await makeSettings()
-  const restore = mockGoTrue(settings.issuer, { factors: { factors: [] } })
+  const mock = mockBackends(settings, { aal: "aal2" })
   try {
     const flow = runBrowserAuthFlow(settings, "verifier", "state-xyz")
-    const res = await fetch(
-      `${settings.redirectUri}?code=abc&state=state-xyz`,
-    )
-    const html = await res.text()
+    const res = await fetch(`${settings.redirectUri}?code=abc&state=state-xyz`)
     assert.equal(res.status, 200)
-    assert.ok(!html.includes('id="mfa-form"'), "should not serve the OTP form")
     const token = await flow
-    assert.equal(decodeAccessToken(token.access_token).aal, "aal1")
+    assert.equal(decodeAccessToken(token.access_token).aal, "aal2")
+    assert.deepEqual(mock.calls, [`${settings.issuer}/oauth/token`])
   } finally {
-    restore()
+    mock.restore()
   }
 })
 
-test("runBrowserAuthFlow: MFA user gets OTP page, correct nonce yields aal2", async () => {
+test("runBrowserAuthFlow: aal1 token of an MFA user fails with an MFA message", async () => {
   const settings = await makeSettings()
-  const restore = mockGoTrue(settings.issuer, {
-    factors: { factors: [{ id: "f1", factor_type: "totp", status: "verified" }] },
+  const mock = mockBackends(settings, {
+    aal: "aal1",
+    workspaces: {
+      status: 403,
+      body: { statusCode: 403, code: "MFA_REQUIRED", message: "This token has not passed MFA." },
+    },
   })
   try {
     const flow = runBrowserAuthFlow(settings, "verifier", "state-xyz")
-    const page = await fetch(`${settings.redirectUri}?code=abc&state=state-xyz`)
-    const html = await page.text()
-    assert.ok(html.includes('id="mfa-form"'), "should serve the OTP form")
-    const nonce = html.match(NONCE_RE)?.[1]
-    assert.ok(nonce, "OTP page should embed a nonce")
-
-    // Wrong nonce is rejected (flow-bound nonce check).
-    const bad = await fetch(`${settings.redirectUri.replace("/callback", "/mfa-verify")}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: "123456", nonce: "wrong" }),
-    })
-    assert.equal(bad.status, 403)
-
-    // Correct nonce + code completes the step-up.
-    const ok = await fetch(`${settings.redirectUri.replace("/callback", "/mfa-verify")}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: "123456", nonce }),
-    })
-    assert.equal(ok.status, 200)
-
-    const token = await flow
-    assert.equal(decodeAccessToken(token.access_token).aal, "aal2")
-  } finally {
-    restore()
-  }
-})
-
-test("runBrowserAuthFlow: MFA lookup failure aborts login (fail closed)", async () => {
-  const settings = await makeSettings()
-  const restore = mockGoTrue(settings.issuer, { factorsStatus: 500, factors: "err" })
-  try {
-    const flow = runBrowserAuthFlow(settings, "verifier", "state-xyz")
-    // Attach the rejection handler before triggering the callback so the
-    // (expected) rejection is never momentarily unhandled.
-    const rejection = assert.rejects(() => flow, /MFA status|aborted/i)
+    const rejection = assert.rejects(
+      () => flow,
+      (err: Error) => err.message === MFA_NOT_PASSED_MESSAGE,
+    )
     const res = await fetch(`${settings.redirectUri}?code=abc&state=state-xyz`)
     assert.equal(res.status, 400)
     await rejection
+    assert.ok(mock.calls.includes(`${settings.baseUrl}/me/workspaces`))
+    assertNoGoTrueMfaCalls(mock.calls)
   } finally {
-    restore()
+    mock.restore()
   }
 })
 
+test("runBrowserAuthFlow: aal1 token of a non-MFA user resolves", async () => {
+  const settings = await makeSettings()
+  const mock = mockBackends(settings, {
+    aal: "aal1",
+    workspaces: { status: 200, body: [{ workspace_id: "w1" }] },
+  })
+  try {
+    const flow = runBrowserAuthFlow(settings, "verifier", "state-xyz")
+    const res = await fetch(`${settings.redirectUri}?code=abc&state=state-xyz`)
+    assert.equal(res.status, 200)
+    const token = await flow
+    assert.equal(decodeAccessToken(token.access_token).aal, "aal1")
+    assertNoGoTrueMfaCalls(mock.calls)
+  } finally {
+    mock.restore()
+  }
+})
+
+for (const [label, workspaces] of [
+  ["500", { status: 500, body: { code: "INTERNAL" } }],
+  ["403 without MFA_REQUIRED", { status: 403, body: { code: "FORBIDDEN" } }],
+  ["network error", "network-error"],
+] as const) {
+  test(`runBrowserAuthFlow: MFA check ${label} does not block login`, async () => {
+    const settings = await makeSettings()
+    const mock = mockBackends(settings, { aal: "aal1", workspaces })
+    try {
+      const flow = runBrowserAuthFlow(settings, "verifier", "state-xyz")
+      const res = await fetch(`${settings.redirectUri}?code=abc&state=state-xyz`)
+      assert.equal(res.status, 200)
+      await flow
+    } finally {
+      mock.restore()
+    }
+  })
+}
+
 test("runBrowserAuthFlow: mismatched state is rejected", async () => {
   const settings = await makeSettings()
-  const restore = mockGoTrue(settings.issuer, { factors: { factors: [] } })
+  const mock = mockBackends(settings, { aal: "aal2" })
   try {
     const flow = runBrowserAuthFlow(settings, "verifier", "expected-state")
     const rejection = assert.rejects(() => flow, /state/i)
@@ -495,6 +377,43 @@ test("runBrowserAuthFlow: mismatched state is rejected", async () => {
     assert.equal(res.status, 400)
     await rejection
   } finally {
-    restore()
+    mock.restore()
   }
+})
+
+// ---- login flags (spawned CLI) ---------------------------------------------
+
+function runCli(args: string[]) {
+  const home = mkdtempSync(join(tmpdir(), "cloudcruise-test-"))
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    HOME: home,
+    CLOUDCRUISE_SKILLS_AUTO_UPDATE: "0",
+  }
+  delete env.CLOUDCRUISE_ENCRYPTION_KEY
+  delete env.CLOUDCRUISE_API_KEY
+  const child = spawn(process.execPath, ["dist/bin/cloudcruise.js", ...args], { env })
+  let stdout = ""
+  let stderr = ""
+  child.stdout.on("data", (chunk) => (stdout += chunk))
+  child.stderr.on("data", (chunk) => (stderr += chunk))
+  child.stdin.end()
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) =>
+    child.on("close", (code) => resolve({ code, stdout, stderr })),
+  )
+}
+
+test("login --mfa-code prints a deprecation notice and is otherwise ignored", async () => {
+  // With only --workspace-id besides it, login takes the profile-update path,
+  // which needs no network.
+  const result = await runCli(["login", "--mfa-code", "123456", "--workspace-id", "w1"])
+  assert.equal(result.code, 0, result.stderr)
+  assert.match(result.stderr, /--mfa-code is deprecated and ignored/)
+  assert.equal(JSON.parse(result.stdout).status, "ok")
+})
+
+test("login rejects the removed --anon-key option", async () => {
+  const result = await runCli(["login", "--anon-key", "k", "--workspace-id", "w1"])
+  assert.notEqual(result.code, 0)
+  assert.match(result.stderr, /unknown option '--anon-key'/)
 })
