@@ -258,6 +258,7 @@ export function buildUnpauseRequests(opts: {
 
 export const DEFAULT_RUN_WAIT_TIMEOUT_SECONDS = 90
 export const DEFAULT_RUN_WAIT_BACKOFF_MS = [1000, 2000, 5000, 10_000] as const
+export const MAX_WAIT_TIMER_MS = 2_147_483_647
 
 export type RunWaitSnapshot = {
   session_id?: string
@@ -319,10 +320,19 @@ export function parseWaitOptions(opts: {
   const pollSeconds = parseNumberSeconds(opts.pollSeconds, "poll-seconds", {
     allowZero: false
   })
-  return {
-    timeoutMs: Math.round(timeoutSeconds * 1000),
-    pollMs: pollSeconds === undefined ? undefined : Math.round(pollSeconds * 1000)
+  const timeoutMs = Math.round(timeoutSeconds * 1000)
+  if (timeoutMs > MAX_WAIT_TIMER_MS) {
+    throw new UsageError(
+      `--timeout-seconds must be at most ${Math.floor(MAX_WAIT_TIMER_MS / 1000)} seconds`
+    )
   }
+  const pollMs = pollSeconds === undefined ? undefined : Math.round(pollSeconds * 1000)
+  if (pollMs !== undefined && pollMs > MAX_WAIT_TIMER_MS) {
+    throw new UsageError(
+      `--poll-seconds must be at most ${Math.floor(MAX_WAIT_TIMER_MS / 1000)} seconds`
+    )
+  }
+  return { timeoutMs, pollMs }
 }
 
 export function validateRunStartWaitFlags(opts: {

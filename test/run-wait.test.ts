@@ -74,8 +74,16 @@ test("parseWaitOptions accepts zero timeout and fractional poll seconds, and ref
   })
   assert.throws(() => parseWaitOptions({ timeoutSeconds: "-1" }), { name: "UsageError" })
   assert.throws(() => parseWaitOptions({ timeoutSeconds: "abc" }), { name: "UsageError" })
+  assert.throws(() => parseWaitOptions({ timeoutSeconds: "2147484" }), {
+    name: "UsageError",
+    message: /at most 2147483 seconds/
+  })
   assert.throws(() => parseWaitOptions({ pollSeconds: "0" }), { name: "UsageError" })
   assert.throws(() => parseWaitOptions({ pollSeconds: "-2" }), { name: "UsageError" })
+  assert.throws(() => parseWaitOptions({ pollSeconds: "2147484" }), {
+    name: "UsageError",
+    message: /at most 2147483 seconds/
+  })
 })
 
 test("validateRunStartWaitFlags rejects wait-only flags unless --wait is also passed", () => {
