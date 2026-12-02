@@ -57,7 +57,8 @@
               }
             }
           }
-        }
+        },
+        "x-strata-scope": "workspace"
       }
     },
     "/workflows/{workflowId}": {
@@ -258,6 +259,29 @@
       "get": {
         "operationId": "UsersController_me",
         "summary": "The signed-in user",
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/me/workspaces": {
+      "get": {
+        "operationId": "MeController_listWorkspaces",
+        "summary": "List my workspaces",
+        "description": "Lists the workspaces the caller belongs to.",
+        "x-strata-surfaces": [
+          "mcp"
+        ],
+        "x-strata-name": "workspaces.list_mine",
+        "x-strata-scope": "user",
+        "x-strata-hints": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
         "responses": {
           "200": {
             "description": ""

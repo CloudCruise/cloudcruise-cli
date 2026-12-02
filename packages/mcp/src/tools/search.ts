@@ -29,7 +29,7 @@ export async function registerSearch(server: McpServer, tool: ToolContext): Prom
         query: z.string().describe("The task in plain words"),
         limit: z.number().int().min(1).max(10).optional().describe("How many operations to return, default 5")
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false }
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     async ({ query, limit }, ctx) => {
       const found = await strata(tool, ctx).search(query, { limit })
@@ -37,7 +37,14 @@ export async function registerSearch(server: McpServer, tool: ToolContext): Prom
       // The description says what an operation returns; output schemas would only cost tokens.
       return text(
         JSON.stringify(
-          found.map(({ name, summary, description, hints, input }) => ({ name, summary, description, hints, input }))
+          found.map(({ name, summary, description, hints, scope, input }) => ({
+            name,
+            summary,
+            description,
+            hints,
+            needs_workspace_id: scope === "workspace",
+            input
+          }))
         )
       )
     }

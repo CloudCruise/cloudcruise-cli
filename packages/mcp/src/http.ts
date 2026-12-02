@@ -9,6 +9,9 @@ const METADATA_PATHS = new Set([
   "/.well-known/oauth-protected-resource/mcp"
 ])
 
+const OPENAI_APPS_CHALLENGE_PATH = "/.well-known/openai-apps-challenge"
+const OPENAI_APPS_CHALLENGE_TOKEN = "_xuKxsjKcvRKJpEynbjwmz8BTjtARm72yRZ8QqweEcQ"
+
 // Clients request exactly these. Without them they fall back to every scope
 // the authorization server lists, which includes `phone`.
 const SCOPES = ["openid", "email", "offline_access"]
@@ -50,6 +53,10 @@ export function createHttpServer(config: Config, hooks: TestHooks = {}): McpHttp
     }
     if (METADATA_PATHS.has(path) && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "application/json" }).end(metadata)
+      return
+    }
+    if (path === OPENAI_APPS_CHALLENGE_PATH && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "text/plain" }).end(OPENAI_APPS_CHALLENGE_TOKEN)
       return
     }
     if (path !== "/mcp") {

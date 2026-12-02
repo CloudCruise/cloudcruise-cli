@@ -13,12 +13,20 @@ export interface Hints {
 }
 
 /** What search returns: everything an agent needs to call the operation. */
+/** Where an operation acts, from `x-strata-scope`. */
+export type Scope = "workspace" | "user"
+
 export interface Operation {
   /** Stable dotted name from `x-strata-name`, e.g. `runs.start`. */
   name: string
   summary?: string
   description?: string
   hints: Hints
+  /**
+   * `workspace` when the operation acts in one workspace and needs the caller's;
+   * `user` when signing in is enough. From `x-strata-scope`; a spec without it reads as `workspace`.
+   */
+  scope: Scope
   /** The arguments `call` takes: path and query parameters, plus `body`. */
   input: JsonSchema
   /** The first 2xx JSON response schema, when the spec has one. */
@@ -227,6 +235,9 @@ function buildPlan(doc: Obj, path: string, method: string, item: Obj, op: Obj): 
     ...(typeof op.summary === "string" ? { summary: op.summary } : {}),
     ...(typeof op.description === "string" ? { description: op.description } : {}),
     hints: readHints(op["x-strata-hints"]),
+    // Only "user" frees an operation from the workspace: a missing or unknown scope
+    // keeps today's behavior, so a spec from before the marker still works.
+    scope: op["x-strata-scope"] === "user" ? "user" : "workspace",
     input
   }
   const output = outputSchema(doc, op.responses)

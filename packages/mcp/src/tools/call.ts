@@ -14,6 +14,10 @@ export function registerCall(server: McpServer, tool: ToolContext): void {
         operation: z.string().describe("The operation's name from search, e.g. workflows.list"),
         arguments: z.record(z.string(), z.unknown()).optional().describe("Arguments that fit the operation's input schema"),
         workspace_id: workspaceIdInput
+          .optional()
+          .describe(
+            "The workspace to act in. Required when the operation's search result says needs_workspace_id; ignored otherwise."
+          )
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
     },
@@ -25,6 +29,11 @@ export function registerCall(server: McpServer, tool: ToolContext): void {
         // Anything else thrown becomes an error result with its message, via the SDK.
         if (err instanceof CallError && err.status === 401 && TOKEN_REJECTED.test(err.message)) {
           return errorResult(RECONNECT)
+        }
+        if (err instanceof CallError && err.kind === "workspace_required") {
+          return errorResult(
+            `${operation} acts in a workspace: pass workspace_id. Call workspaces.list_mine first to list the user's workspaces; it needs no workspace_id. The whoami tool lists them too.`
+          )
         }
         throw err
       }

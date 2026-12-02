@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "cloudcruise": {
+      "type": "http",
+      "url": "https://mcp.cloudcruise.com/mcp",
+      "oauth": {
+        "clientId": "8d3642dc-3a39-482d-8565-1cb9b3306aef",
+        "callbackPort": 47012
+      }
+    }
+  }
+}

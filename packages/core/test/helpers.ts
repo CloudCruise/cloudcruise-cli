@@ -65,7 +65,14 @@ export interface Clock {
 }
 
 export function setup(
-  options: { surface?: Surface; token?: string; specs?: SpecCache; clock?: Clock } = {}
+  options: {
+    surface?: Surface
+    token?: string
+    specs?: SpecCache
+    clock?: Clock
+    /** Default "ws-1"; null for a caller with no workspace. */
+    workspaceId?: string | null
+  } = {}
 ) {
   const clock = options.clock ?? { now: 0 }
   const specs = options.specs ?? new SpecCache({ client: "test/1.0.0", now: () => clock.now })
@@ -73,6 +80,7 @@ export function setup(
     baseUrl: BASE,
     token: options.token ?? "tok",
     authScheme: "bearer",
+    workspaceId: options.workspaceId === null ? undefined : (options.workspaceId ?? "ws-1"),
     client: "test/1.0.0"
   })
   const strata = new Strata({ client, surface: options.surface ?? "mcp", specs })

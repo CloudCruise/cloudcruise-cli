@@ -122,6 +122,13 @@ test("protected-resource metadata names the /mcp resource, one issuer and the sc
   }
 })
 
+test("/.well-known/openai-apps-challenge returns the OpenAI domain verification token as plain text without auth", async () => {
+  const res = await fetch(`${config.publicUrl}/.well-known/openai-apps-challenge`)
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get("content-type") ?? "", /^text\/plain/)
+  assert.equal(await res.text(), "_xuKxsjKcvRKJpEynbjwmz8BTjtARm72yRZ8QqweEcQ")
+})
+
 test("a foreign Host header is rejected", async () => {
   const { request } = await import("node:http")
   const status = await new Promise<number>((resolve, reject) => {
@@ -191,12 +198,19 @@ for (const { era, negotiation } of ERAS) {
     for (const tool of tools) {
       assert.ok(tool.title, `${tool.name} title`)
       assert.equal(tool.annotations?.readOnlyHint, !writers.includes(tool.name), `${tool.name} readOnlyHint`)
+      // OpenAI's plugin review rejects a tool unless all three hints are explicit booleans; MCP defaults would read a missing destructiveHint as true.
+      for (const hint of ["readOnlyHint", "destructiveHint", "openWorldHint"] as const) {
+        assert.equal(typeof tool.annotations?.[hint], "boolean", `${tool.name} ${hint} is explicit`)
+      }
+      assert.equal(tool.annotations?.destructiveHint, writers.includes(tool.name), `${tool.name} destructiveHint`)
     }
     for (const tool of tools.filter((t) => writers.includes(t.name))) {
-      // build edits a draft workflow; nothing it does is irreversible.
-      assert.equal(tool.annotations?.destructiveHint, tool.name !== "build", `${tool.name} destructiveHint`)
-      // These reach workspace data, and can't without a workspace.
-      assert.ok(tool.inputSchema.required?.includes("workspace_id"), `${tool.name} requires workspace_id`)
+      // Each can cause irreversible effects: build's builder acts in a live browser on real sites.
+      assert.equal(tool.annotations?.destructiveHint, true, `${tool.name} destructiveHint`)
+      // build and run only act in a workspace. call takes one for the operations that need it.
+      const required = tool.inputSchema.required?.includes("workspace_id")
+      assert.equal(required, tool.name !== "call", `${tool.name} workspace_id required`)
+      assert.ok("workspace_id" in (tool.inputSchema.properties ?? {}), `${tool.name} takes workspace_id`)
     }
     // observe reads the workspace from its handle.
     for (const tool of tools.filter((t) => !writers.includes(t.name))) {
@@ -278,7 +292,8 @@ test("search returns tagged operations with input schemas and no output schemas"
 
   assert.equal(found[0].name, "runs.list")
   assert.ok(found.length <= 5)
-  assert.deepEqual(Object.keys(found[0]).sort(), ["description", "hints", "input", "name", "summary"])
+  assert.deepEqual(Object.keys(found[0]).sort(), ["description", "hints", "input", "name", "needs_workspace_id", "summary"])
+  assert.equal(found[0].needs_workspace_id, true)
   assert.ok(!found.some((op) => ["workflows.delete"].includes(op.name as string)), "cli-only stays hidden")
   const input = found[0].input as { properties: Record<string, unknown> }
   assert.ok("status" in input.properties)
@@ -316,18 +331,47 @@ test("call acts in the workspace it is given", async () => {
   assert.deepEqual(apiRequests.map((r) => [r.path, r.headers["x-workspace-id"]]), [["/workflows", other]])
 })
 
+test("call with a workspace_id that isn't a UUID is an input error naming the field, and sends nothing", async () => {
+  apiRequests.length = 0
+  const result = await tool("call", { operation: "workflows.list", workspace_id: "billing" })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /Input validation error[\s\S]*workspace_id/)
+  assert.equal(apiRequests.length, 0)
+})
+
+// PE-2769: an agent with no workspace id must be able to find one.
+test("search shows that workspaces.list_mine needs no workspace_id", async () => {
+  const result = await tool("search", { query: "list my workspaces" })
+  const found = JSON.parse(result.content[0].text) as { name: string; needs_workspace_id: boolean }[]
+  const mine = found.find((op) => op.name === "workspaces.list_mine")
+  assert.ok(mine, "workspaces.list_mine found")
+  assert.equal(mine.needs_workspace_id, false)
+})
+
 for (const [label, args] of [
-  ["without workspace_id", { operation: "workflows.list" }],
-  ["with a workspace_id that isn't a UUID", { operation: "workflows.list", workspace_id: "billing" }]
+  ["without workspace_id", { operation: "workspaces.list_mine" }],
+  // What the model sent in the prod report: the API's guard 404s any unknown x-workspace-id.
+  ["with a made-up workspace_id", { operation: "workspaces.list_mine", workspace_id: "00000000-0000-0000-0000-000000000000" }]
 ] as const) {
-  test(`call ${label} is an input error naming the field, and sends nothing`, async () => {
+  test(`call workspaces.list_mine ${label} returns the user's workspaces, sent with no x-workspace-id`, async () => {
     apiRequests.length = 0
     const result = await tool("call", args)
-    assert.equal(result.isError, true)
-    assert.match(result.content[0].text, /Input validation error[\s\S]*workspace_id/)
-    assert.equal(apiRequests.length, 0)
+    assert.equal(result.isError, undefined, result.content[0].text)
+    assert.deepEqual(JSON.parse(result.content[0].text), WORKSPACES)
+    assert.equal(apiRequests.length, 1)
+    assert.equal(apiRequests[0].path, "/me/workspaces")
+    assert.equal(apiRequests[0].headers["x-workspace-id"], undefined)
   })
 }
+
+test("call of a workspace operation without workspace_id names workspaces.list_mine, and sends nothing", async () => {
+  apiRequests.length = 0
+  const result = await tool("call", { operation: "workflows.list" })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /^workflows\.list acts in a workspace: pass workspace_id\. Call workspaces\.list_mine first/)
+  assert.match(result.content[0].text, /whoami tool/)
+  assert.equal(apiRequests.length, 0)
+})
 
 // The API answers 404 for a workspace the user can't reach, whether or not it exists (PE-2387). The agent
 // must see the status, the code and the message naming the id, and no reconnect hint: signing in again won't help.

@@ -83,7 +83,7 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
           .optional()
           .describe("How long to wait for a change; the default suits your client")
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { "anthropic/alwaysLoad": true }
     },
     async ({ handle, after, timeout_seconds }, ctx) => {
