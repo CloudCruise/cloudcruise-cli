@@ -192,6 +192,9 @@ function isProfileUpdateOnly(opts: LoginOptions): boolean {
       !opts.issuer &&
       !opts.clientId &&
       !opts.redirectUri &&
+      // --mfa-code is ignored now, but scripts pass it to force a full login,
+      // so it still keeps login off the profile-update path.
+      !opts.mfaCode &&
       opts.browser !== false
   )
 }
@@ -381,6 +384,7 @@ async function saveProfileUpdates(opts: LoginOptions): Promise<void> {
 
   delete profile.encryptionKey
   delete profile.apiKey
+  delete (profile as ProfileConfig & { anonKey?: unknown }).anonKey
   saveProfile(profileName, profile)
   outputJson({
     status: "ok",

@@ -342,6 +342,7 @@ test("runBrowserAuthFlow: aal1 token of a non-MFA user resolves", async () => {
     assert.equal(res.status, 200)
     const token = await flow
     assert.equal(decodeAccessToken(token.access_token).aal, "aal1")
+    assert.ok(mock.calls.includes(`${settings.baseUrl}/me/workspaces`))
     assertNoGoTrueMfaCalls(mock.calls)
   } finally {
     mock.restore()
@@ -361,6 +362,7 @@ for (const [label, workspaces] of [
       const res = await fetch(`${settings.redirectUri}?code=abc&state=state-xyz`)
       assert.equal(res.status, 200)
       await flow
+      assert.ok(mock.calls.includes(`${settings.baseUrl}/me/workspaces`))
     } finally {
       mock.restore()
     }
@@ -403,13 +405,16 @@ function runCli(args: string[]) {
   )
 }
 
-test("login --mfa-code prints a deprecation notice and is otherwise ignored", async () => {
-  // With only --workspace-id besides it, login takes the profile-update path,
-  // which needs no network.
-  const result = await runCli(["login", "--mfa-code", "123456", "--workspace-id", "w1"])
-  assert.equal(result.code, 0, result.stderr)
+test("login --mfa-code prints a deprecation notice and still forces a full login", async () => {
+  // --no-browser makes the OAuth path fail at once without network, which
+  // shows --mfa-code kept login off the profile-update path that
+  // --workspace-id alone would take.
+  const result = await runCli([
+    "login", "--mfa-code", "123456", "--workspace-id", "w1", "--no-browser",
+  ])
   assert.match(result.stderr, /--mfa-code is deprecated and ignored/)
-  assert.equal(JSON.parse(result.stdout).status, "ok")
+  assert.notEqual(result.code, 0)
+  assert.match(result.stdout + result.stderr, /Headless OAuth/)
 })
 
 test("login rejects the removed --anon-key option", async () => {

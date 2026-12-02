@@ -533,8 +533,8 @@ export const MFA_NOT_PASSED_MESSAGE =
 
 // Asks the CloudCruise API whether an aal1 token belongs to a user who must
 // pass MFA. The API answers 403 MFA_REQUIRED for such a token; any other
-// result means the token is usable (or the API can't say, and the next call
-// will report it), so login carries on.
+// result, including no answer within 10s, means the token is usable (or the
+// API can't say, and the next call will report it), so login carries on.
 export async function assertMfaNotRequired(
   settings: { baseUrl: string },
   accessToken: string,
@@ -543,6 +543,7 @@ export async function assertMfaNotRequired(
   try {
     res = await fetch(`${settings.baseUrl}/me/workspaces`, {
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(10_000),
     });
   } catch {
     return;
