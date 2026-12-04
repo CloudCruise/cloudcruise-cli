@@ -8,6 +8,15 @@
 - `run start <workflow_id> --wait` starts a run and waits using the same exit-code contract as `run wait` (accepting `--timeout-seconds`, `--poll-seconds`, and `--live-view`).
 - MCP `search` results carry `needs_workspace_id`. Strata reads it from the operation's `x-strata-scope` (`workspace` or `user`) as `Operation.scope`; a missing or unknown scope reads as `workspace`. `call` from a bearer client with no workspace throws `CallError` kind `workspace_required` for a workspace operation.
 
+### Changed
+
+- `cloudcruise login` no longer runs its own MFA step-up. MFA users enter their code on the CloudCruise sign-in page, which gets the login an `aal2` token. Login no longer calls GoTrue's `/factors` routes or `GET /user`. If the token has not passed MFA and the API answers `MFA_REQUIRED`, login stops with a message that says so and saves nothing. Needs an API that answers `MFA_REQUIRED`; against an older one an MFA user's login saves a token that can't reach workspace data.
+- `--mfa-code` is deprecated and ignored; passing it prints a notice. It will be removed in a future major version.
+
+### Removed
+
+- `--anon-key`, `CLOUDCRUISE_OAUTH_ANON_KEY` and the bundled Supabase anon keys. Only the step-up used them. Login drops a stored `anonKey` from the profile.
+
 ### Fixed
 
 - MCP `call` takes `workspace_id` only for operations that act in a workspace. `workspaces.list_mine` and other operations with no workspace work without it and never send `x-workspace-id`, so an agent that knows no workspace yet can list them. Before, `call` required `workspace_id` for every operation, and a made-up one got the API's 404. A workspace operation called without `workspace_id` fails before anything is sent, with an error that names `workspaces.list_mine` and the `whoami` tool.
