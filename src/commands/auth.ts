@@ -67,7 +67,6 @@ interface LoginOptions {
   environment?: string
   issuer?: string
   clientId?: string
-  anonKey?: string
   mfaCode?: string
   redirectUri?: string
   redirectPort?: string
@@ -172,8 +171,7 @@ function addOAuthLoginOptions(cmd: Command): Command {
     )
     .option("--issuer <url>", "Supabase Auth issuer URL")
     .option("--client-id <id>", "OAuth client ID")
-    .option("--anon-key <key>", "Supabase anon key (public) for MFA step-up")
-    .option("--mfa-code <code>", "TOTP code for non-interactive MFA step-up (skips the prompt)")
+    .option("--mfa-code <code>", "Deprecated and ignored: enter your MFA code on the CloudCruise sign-in page")
     .option("--base-url <url>", "Base URL for CloudCruise API")
     .option("--app-url <url>", "Frontend app URL for builder links (overrides inference from --base-url)")
     .option("--redirect-uri <uri>", "OAuth redirect URI")
@@ -187,16 +185,15 @@ function isProfileUpdateOnly(opts: LoginOptions): boolean {
   return Boolean(
     (opts.encryptionKey ||
       opts.encryptionKeyStdin ||
-      opts.workspaceId ||
-      opts.anonKey) &&
+      opts.workspaceId) &&
       !opts.apiKey &&
       !opts.apiKeyStdin &&
       !opts.baseUrl &&
       !opts.issuer &&
       !opts.clientId &&
       !opts.redirectUri &&
-      // --mfa-code only makes sense mid-login, so its presence forces a full
-      // OAuth login rather than a profile-only update.
+      // --mfa-code is ignored now, but scripts pass it to force a full login,
+      // so it still keeps login off the profile-update path.
       !opts.mfaCode &&
       opts.browser !== false
   )
@@ -220,7 +217,7 @@ async function performOAuthLogin(opts: LoginOptions): Promise<void> {
 
   const profileName = resolveProfileName(opts.profile)
   const existing = loadProfile(profileName)
-  let settings = resolveOAuthSettings({
+  const settings = resolveOAuthSettings({
     environment: opts.env ?? opts.environment,
     issuer: opts.issuer,
     clientId: opts.clientId,
@@ -228,15 +225,7 @@ async function performOAuthLogin(opts: LoginOptions): Promise<void> {
     redirectUri: opts.redirectUri,
     redirectPort: opts.redirectPort,
     scope: opts.scope,
-    anonKey: opts.anonKey,
   })
-  // Fall back to the profile's stored anon key only when logging into the SAME
-  // issuer it was saved for — a key is project-specific, so reusing it against a
-  // different issuer would fail. (Built-in/env keys resolved above are already
-  // issuer-correct, so this only matters for a custom/self-hosted issuer.)
-  if (!settings.anonKey && existing.anonKey && existing.issuer === settings.issuer) {
-    settings = { ...settings, anonKey: existing.anonKey }
-  }
   const { codeVerifier, codeChallenge } = generatePkce()
   const state = randomState()
   const authorizeUrl = buildAuthorizeUrl(settings, codeChallenge, state)
@@ -247,14 +236,9 @@ async function performOAuthLogin(opts: LoginOptions): Promise<void> {
   )
   process.stderr.write(`Waiting for OAuth callback on ${settings.redirectUri}\n`)
 
-  // The local callback server handles the whole browser flow: it receives the
-  // OAuth code, exchanges it, and — because the OAuth grant always mints an
-  // aal1 session — if the user has a verified TOTP factor it serves an OTP page
-  // on the same localhost port and steps the session up to aal2 (the same
-  // GoTrue /factors endpoints the web login uses). No-op for non-MFA users.
-  const flowPromise = runBrowserAuthFlow(settings, codeVerifier, state, {
-    explicitMfaCode: opts.mfaCode,
-  })
+  // MFA users enter their code on the CloudCruise consent page, which gets the
+  // grant an aal2 token; the CLI no longer steps the session up itself.
+  const flowPromise = runBrowserAuthFlow(settings, codeVerifier, state)
   if (willOpen) openBrowser(authorizeUrl)
   const tokenResponse = await flowPromise
   const tokenAccount = tokenAccountForProfile(profileName)
@@ -283,11 +267,6 @@ async function performOAuthLogin(opts: LoginOptions): Promise<void> {
     environment: settings.environment,
     issuer: settings.issuer,
     clientId: settings.clientId,
-    // Persist exactly the key resolved for THIS issuer. settings.anonKey
-    // already carries the same-issuer fallback (see resolution above), so we
-    // must not `?? existing.anonKey` here — that would copy a previous
-    // issuer's key onto a new-issuer profile and break its later MFA logins.
-    anonKey: settings.anonKey,
     tokenEndpointAuthMethod: settings.tokenEndpointAuthMethod,
     baseUrl: settings.baseUrl,
     appUrl: opts.appUrl ?? existing.appUrl,
@@ -362,6 +341,8 @@ async function performOAuthLogin(opts: LoginOptions): Promise<void> {
   }
 
   delete profile.apiKey
+  // Older CLIs stored the Supabase anon key for the MFA step-up; drop it.
+  delete (profile as ProfileConfig & { anonKey?: unknown }).anonKey
   saveProfile(profileName, profile)
 
   outputJson({
@@ -393,7 +374,6 @@ async function saveProfileUpdates(opts: LoginOptions): Promise<void> {
 
   if (opts.workspaceId) profile.currentWorkspaceId = opts.workspaceId
   if (opts.appUrl) profile.appUrl = opts.appUrl
-  if (opts.anonKey) profile.anonKey = opts.anonKey
   if (opts.encryptionKey || envEncryptionKey) {
     profile = saveProfileEncryptionKey(
       profileName,
@@ -404,6 +384,7 @@ async function saveProfileUpdates(opts: LoginOptions): Promise<void> {
 
   delete profile.encryptionKey
   delete profile.apiKey
+  delete (profile as ProfileConfig & { anonKey?: unknown }).anonKey
   saveProfile(profileName, profile)
   outputJson({
     status: "ok",
@@ -483,6 +464,11 @@ function registerLoginCommand(command: Command): void {
     .option("--encryption-key-stdin", "Read encryption key from stdin")
     .action(async (opts: LoginOptions) => {
       try {
+        if (opts.mfaCode !== undefined) {
+          process.stderr.write(
+            "--mfa-code is deprecated and ignored: enter your MFA code on the CloudCruise sign-in page. It will be removed in a future major version.\n"
+          )
+        }
         if (opts.apiKey || opts.apiKeyStdin) {
           await saveLegacyProfile(opts)
         } else if (isProfileUpdateOnly(opts)) {
