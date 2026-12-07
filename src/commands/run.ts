@@ -266,6 +266,7 @@ export type RunWaitSnapshot = {
   status: string
   finalized_at?: string | null
   session_retries?: number | null
+  pending_decision?: Record<string, unknown> | null
   data?: unknown
   errors?: unknown[]
   [key: string]: unknown
@@ -398,8 +399,15 @@ export function isRunFinalized(run: RunWaitSnapshot): boolean {
   return TERMINAL_RUN_STATUSES.has(run.status)
 }
 
+export function inlinePendingDecision(run: RunWaitSnapshot): Record<string, unknown> | null {
+  if (run.pending_decision && typeof run.pending_decision === "object" && !Array.isArray(run.pending_decision)) {
+    return run.pending_decision
+  }
+  return null
+}
+
 export function shouldCheckPendingDecision(run: RunWaitSnapshot): boolean {
-  return !isRunFinalized(run) && !INACTIVE_RUN_STATUSES.has(run.status)
+  return run.pending_decision === undefined && !isRunFinalized(run) && !INACTIVE_RUN_STATUSES.has(run.status)
 }
 
 export function shouldFetchLiveView(run: RunWaitSnapshot): boolean {
@@ -588,8 +596,8 @@ async function waitForRun(
         }
       }
 
-      let pendingDecision: Record<string, unknown> | null = null
-      if (shouldCheckPendingDecision(run) && !isTimedOut()) {
+      let pendingDecision: Record<string, unknown> | null = inlinePendingDecision(run)
+      if (!pendingDecision && shouldCheckPendingDecision(run) && !isTimedOut()) {
         try {
           const res = await client.get<PendingDecisionResponse>(
             buildPendingDecisionPath(sessionId),
@@ -794,8 +802,7 @@ Examples:
       )
       .option("--live-view", "Mint a single-use live-view link once the browser starts (printed to stderr)")
   ).addHelpText("after", `
-Polls GET /run/<session_id> (and GET /run/<session_id>/decision/pending while active)
-until the run settles, asks for a decision, pauses, or the timeout elapses.
+Polls GET /run/<session_id> until the run settles, asks for a decision, pauses, or the timeout elapses.
 
 Progress transitions go to stderr; stdout is always one JSON object.
 Branch on the exit code:

@@ -52,6 +52,7 @@ export interface RunRead {
   status?: string
   session_retries?: number
   finalized_at?: string | null
+  pending_decision?: Record<string, unknown> | null
   data?: unknown
   errors?: { message: string; error_code: string | null }[]
 }
@@ -77,6 +78,13 @@ export interface FakeApi {
   specFetches: number
   /** Scripts a run: each GET /run/{id} returns the next read, then the last one forever. */
   scriptRun(id: string, reads: RunRead[]): void
+  /** Scripts legacy GET /run/{id}/decision/pending responses for a run; `{ stall: true }` holds the connection open until aborted. */
+  scriptPendingDecision(
+    id: string,
+    reads: ({ decision: Record<string, unknown> | null; answered_decision_id?: string | null } | { stall: true })[]
+  ): void
+  /** Makes the next POST /run/{id}/decision/respond fail with this status and message. */
+  refuseDecisionRespond(id: string, status: number, message: string, code?: string): void
   /** Scripts a conversation: each GET …/turn-state returns the next read, then the last one forever. */
   scriptTurn(id: string, reads: TurnRead[]): void
   /** Makes a conversation answer 404 CONVERSATION_NOT_FOUND, naming its successor when given. */
@@ -91,6 +99,11 @@ export interface FakeApi {
 
 export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPEC, "utf8"))): FakeApi {
   const scripts = new Map<string, RunRead[]>()
+  const pendingDecisions = new Map<
+    string,
+    ({ decision: Record<string, unknown> | null; answered_decision_id?: string | null } | { stall: true })[]
+  >()
+  const decisionRefusals = new Map<string, { status: number; message: string; code?: string }>()
   const turns = new Map<string, TurnRead[]>()
   const cleared = new Map<string, string | undefined>()
   const refusals = new Map<string, [number, string]>()
@@ -100,6 +113,8 @@ export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPE
     requests: [],
     specFetches: 0,
     scriptRun: (id, reads) => void scripts.set(id, [...reads]),
+    scriptPendingDecision: (id, reads) => void pendingDecisions.set(id, [...reads]),
+    refuseDecisionRespond: (id, status, message, code) => void decisionRefusals.set(id, { status, message, code }),
     scriptTurn: (id, reads) => void turns.set(id, [...reads]),
     clearConversation: (id, successor) => void cleared.set(id, successor),
     refuseNext: (id, status, code) => void refusals.set(id, [status, code]),
@@ -161,6 +176,31 @@ export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPE
         .slice(0, limit)
         .map(({ data: _data, error: _error, ...summary }) => summary)
       return send(200, runs)
+    }
+    if ((m = /^GET \/run\/([^/]+)\/decision\/pending$/.exec(route))) {
+      const script = pendingDecisions.get(m[1])
+      if (script) {
+        const next = (script.length > 1 ? script.shift() : script[0])!
+        if ("stall" in next) return
+        return send(200, { decision: next.decision, answered_decision_id: next.answered_decision_id ?? null })
+      }
+      return send(404, { statusCode: 404, message: `Cannot GET /run/${m[1]}/decision/pending` })
+    }
+    if ((m = /^POST \/run\/([^/]+)\/decision\/respond$/.exec(route))) {
+      const refusal = decisionRefusals.get(m[1])
+      if (refusal) {
+        decisionRefusals.delete(m[1])
+        return send(refusal.status, {
+          statusCode: refusal.status,
+          message: refusal.message,
+          ...(refusal.code ? { code: refusal.code } : {})
+        })
+      }
+      const body = api.requests.at(-1)?.body as { decision_id?: unknown } | undefined
+      if (typeof body?.decision_id !== "string" || !body.decision_id) {
+        return send(400, { statusCode: 400, message: "decision_id is required" })
+      }
+      return send(200, { status: "accepted", decision_id: body.decision_id })
     }
     if ((m = /^GET \/run\/([^/]+)$/.exec(route))) {
       const script = scripts.get(m[1])

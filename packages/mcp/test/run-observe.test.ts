@@ -317,3 +317,193 @@ test("the wait cap follows the client", () => {
   assert.equal(waitCapMs("openai-mcp"), 45_000)
   assert.equal(waitCapMs(undefined), 45_000)
 })
+
+const SAMPLE_DECISION = {
+  decision_id: "dec_42",
+  answer_by: "2026-12-06T21:00:00.000Z",
+  question: "Which patient record should we open?",
+  context: "Two matching patients appeared.",
+  fields: [{ id: "choice", label: "Record", type: "single_choice" }],
+  free_text: true,
+  respond_url: "https://api.cloudcruise.com/run/run_dec/decision/respond"
+}
+
+test("observe wakes immediately when pending_decision opens on GET /run/{id}, without polling /decision/pending", async () => {
+  api.requests.length = 0
+  const { id, handle } = scripted([
+    { status: "execution.start", pending_decision: null },
+    { status: "execution.start", pending_decision: null },
+    { status: "execution.start", pending_decision: SAMPLE_DECISION }
+  ])
+  const first = (await tool("observe", { handle })).structuredContent!
+  assert.equal(first.after, "r0.start")
+  assert.equal(first.pending_decision, undefined)
+
+  const second = (await tool("observe", { handle, after: first.after })).structuredContent!
+  assert.equal(reads(id), 3, "woke as soon as pending_decision appeared")
+  assert.equal(
+    api.requests.filter((r) => r.path === `/run/${id}/decision/pending`).length,
+    0,
+    "never called /decision/pending when GET /run/{id} carries pending_decision"
+  )
+  assert.equal(second.done, false)
+  assert.equal(second.after, "r0.start.ddec_42")
+  assert.deepEqual(second.pending_decision, SAMPLE_DECISION)
+  assert.equal(second.statusMessage, "Waiting on a recovery decision (attempt 1).")
+  assert.match(String(second.next), /action: "respond"/)
+  assert.match(String(second.next), /dec_42/)
+})
+
+test("observe holds while the same decision stays open, wakes on a new decision_id, and wakes when the decision resolves", async () => {
+  const secondDecision = { ...SAMPLE_DECISION, decision_id: "dec_99", question: "Confirm date?" }
+  const { handle } = scripted([
+    { status: "execution.start", pending_decision: SAMPLE_DECISION },
+    { status: "execution.start", pending_decision: secondDecision },
+    { status: "execution.start", pending_decision: null }
+  ])
+  const first = (await tool("observe", { handle })).structuredContent!
+  assert.equal(first.after, "r0.start.ddec_42")
+
+  const nextDec = (await tool("observe", { handle, after: first.after })).structuredContent!
+  assert.equal(nextDec.after, "r0.start.ddec_99")
+  assert.deepEqual(nextDec.pending_decision, secondDecision)
+  assert.equal(nextDec.statusMessage, "Waiting on a recovery decision (attempt 1).")
+
+  const resolved = (await tool("observe", { handle, after: nextDec.after })).structuredContent!
+  assert.equal(resolved.after, "r0.start")
+  assert.equal(resolved.pending_decision, undefined)
+  assert.equal(resolved.statusMessage, "Decision resolved; now start (attempt 1).")
+  assert.match(String(resolved.next), /same handle and this after/)
+})
+
+test("observe holds on unchanged pending_decision cursor and reports still waiting on timeout", async () => {
+  const { handle } = scripted([{ status: "execution.start", pending_decision: SAMPLE_DECISION }])
+  const out = (await tool("observe", { handle, after: "r0.start.ddec_42", timeout_seconds: 0 })).structuredContent!
+  assert.equal(out.after, "r0.start.ddec_42")
+  assert.deepEqual(out.pending_decision, SAMPLE_DECISION)
+  assert.equal(out.statusMessage, "No change since your last call; still waiting on a recovery decision (attempt 1).")
+})
+
+test("observe falls back to GET /run/{id}/decision/pending only when an older backend omits pending_decision", async () => {
+  api.requests.length = 0
+  const { id, handle } = scripted([{ status: "execution.start" }])
+  api.scriptPendingDecision(id, [{ decision: SAMPLE_DECISION }])
+
+  const out = (await tool("observe", { handle })).structuredContent!
+  assert.equal(api.requests.filter((r) => r.path === `/run/${id}/decision/pending`).length, 1)
+  assert.equal(out.after, "r0.start.ddec_42")
+  assert.deepEqual(out.pending_decision, SAMPLE_DECISION)
+  assert.equal(out.statusMessage, "Waiting on a recovery decision (attempt 1).")
+})
+
+test("observe bounds a stalled legacy /decision/pending lookup and still returns the run state", async () => {
+  const own = createHttpServer(config, {
+    observeTiming: { delaysMs: [20], capMs: () => 400, decisionFallbackTimeoutMs: 80 }
+  })
+  const url = `${await listen(own.server)}/mcp`
+  const { id, handle } = scripted([{ status: "execution.start" }])
+  api.scriptPendingDecision(id, [{ stall: true }])
+  try {
+    const t0 = Date.now()
+    const out = (await tool("observe", { handle }, url)).structuredContent!
+    const elapsed = Date.now() - t0
+    assert.ok(elapsed < 1000, `expected stalled fallback to abort quickly, took ${elapsed} ms`)
+    assert.equal(out.status, "execution.start")
+    assert.equal(out.after, "r0.start")
+    assert.equal(out.pending_decision, undefined)
+  } finally {
+    await stopMcp(own)
+  }
+})
+
+test("observe preserves an open legacy pending_decision when the wait deadline expires instead of falsely reporting it resolved", async () => {
+  const { id, handle } = scripted([{ status: "execution.start" }])
+  api.scriptPendingDecision(id, [{ decision: SAMPLE_DECISION }])
+
+  const out = (await tool("observe", { handle, after: "r0.start.ddec_42" })).structuredContent!
+  assert.equal(out.after, "r0.start.ddec_42")
+  assert.deepEqual(out.pending_decision, SAMPLE_DECISION)
+  assert.equal(out.statusMessage, "No change since your last call; still waiting on a recovery decision (attempt 1).")
+  assert.match(String(out.next), /action: "respond"/)
+})
+
+test("run with action respond posts to /run/{id}/decision/respond and returns a handle for observe", async () => {
+  api.requests.length = 0
+  const { id } = scripted([{ status: "execution.start", pending_decision: null }])
+  const result = await tool("run", {
+    action: "respond",
+    workspace_id: WORKSPACE,
+    run_id: id,
+    decision_id: "dec_42",
+    values: { choice: "newest" },
+    text: "Use the newest record"
+  })
+  assert.equal(result.isError, undefined, result.content[0].text)
+  assert.deepEqual(result.structuredContent, {
+    handle: `v1:run:${WORKSPACE}:${id}`,
+    run_id: id,
+    decision_id: "dec_42",
+    status: "accepted",
+    next: "Answer accepted. Call observe with this handle to continue following the run."
+  })
+  assert.equal(api.requests.length, 1)
+  assert.equal(api.requests[0].method, "POST")
+  assert.equal(api.requests[0].path, `/run/${id}/decision/respond`)
+  assert.equal(api.requests[0].headers["x-workspace-id"], WORKSPACE)
+  assert.deepEqual(api.requests[0].body, {
+    decision_id: "dec_42",
+    values: { choice: "newest" },
+    text: "Use the newest record"
+  })
+
+  // The returned handle works directly with observe.
+  const observed = await tool("observe", { handle: result.structuredContent!.handle })
+  assert.equal(observed.structuredContent!.run_id, id)
+  assert.equal(observed.structuredContent!.status, "execution.start")
+})
+
+test("run with action respond accepts a directive alone and passes API refusals through", async () => {
+  api.requests.length = 0
+  const { id } = scripted([{ status: "execution.start", pending_decision: null }])
+  const ok = await tool("run", {
+    action: "respond",
+    workspace_id: WORKSPACE,
+    run_id: id,
+    decision_id: "dec_42",
+    directive: "requeue"
+  })
+  assert.equal(ok.isError, undefined)
+  assert.deepEqual(api.requests[0].body, { decision_id: "dec_42", directive: "requeue" })
+
+  api.refuseDecisionRespond(id, 404, "Decision already answered or expired")
+  const refused = await tool("run", {
+    action: "respond",
+    workspace_id: WORKSPACE,
+    run_id: id,
+    decision_id: "dec_42",
+    directive: "fail"
+  })
+  assert.equal(refused.isError, true)
+  assert.match(refused.content[0].text, /404.*Decision already answered or expired/)
+})
+
+test("run validates action start and action respond arguments locally without sending a request", async () => {
+  api.requests.length = 0
+  const invalidCases: [Record<string, unknown>, RegExp][] = [
+    [{ workspace_id: WORKSPACE }, /workflow_id is required/],
+    [{ action: "start", workspace_id: WORKSPACE, workflow_id: INVOICE, decision_id: "dec_1" }, /only used with action "respond"/],
+    [{ action: "respond", workspace_id: WORKSPACE, workflow_id: INVOICE, run_id: "run_1", decision_id: "dec_1", text: "ok" }, /only used with action "start"/],
+    [{ action: "respond", workspace_id: WORKSPACE, decision_id: "dec_1", text: "ok" }, /run_id is required/],
+    [{ action: "respond", workspace_id: WORKSPACE, run_id: "run_1", text: "ok" }, /decision_id is required/],
+    [{ action: "respond", workspace_id: WORKSPACE, run_id: "run_1", decision_id: "   ", text: "ok" }, /decision_id is required/],
+    [{ action: "respond", workspace_id: WORKSPACE, run_id: "run_1", decision_id: "dec_1" }, /at least one of values, text, or directive/],
+    [{ action: "respond", workspace_id: WORKSPACE, run_id: "run_1", decision_id: "dec_1", values: {}, text: "   " }, /at least one of values, text, or directive/],
+    [{ action: "respond", workspace_id: WORKSPACE, run_id: "../bad", decision_id: "dec_1", text: "ok" }, /run_id/]
+  ]
+  for (const [args, pattern] of invalidCases) {
+    const res = await tool("run", args)
+    assert.equal(res.isError, true, JSON.stringify(args))
+    assert.match(res.content[0].text, pattern, JSON.stringify(args))
+  }
+  assert.equal(api.requests.length, 0)
+})

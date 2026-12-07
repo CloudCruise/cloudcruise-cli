@@ -34,7 +34,11 @@ export interface ObserveTiming {
   delaysMs: number[]
   /** The longest a client lets a call run silent, by its clientInfo name. */
   capMs: (client: string | undefined) => number
+  /** Upper bound for the legacy /decision/pending fallback lookup. */
+  decisionFallbackTimeoutMs?: number
 }
+
+const DEFAULT_DECISION_FALLBACK_TIMEOUT_MS = 5000
 
 export const OBSERVE_TIMING: ObserveTiming = { delaysMs: [1000, 2000, 5000, 10_000], capMs: waitCapMs }
 
@@ -49,6 +53,18 @@ export function waitCapMs(client: string | undefined): number {
   return 45_000
 }
 
+/** Pending recovery decision returned inline on GET /run/{id} (or via /decision/pending). */
+interface PendingDecision {
+  decision_id: string
+  answer_by?: string
+  question?: string
+  context?: string
+  fields?: Record<string, unknown>[]
+  free_text?: boolean
+  respond_url?: string
+  [key: string]: unknown
+}
+
 /** The fields of runs.get that observe reads. */
 interface Run {
   status: string
@@ -56,15 +72,17 @@ interface Run {
   finalized_at?: string | null
   data?: unknown
   errors?: { message?: string; error_code?: string | null }[]
+  pending_decision?: PendingDecision | null
 }
 
-/** What the caller last saw: the v1 cursor `r<retries>.<status>`. */
+/** What the caller last saw: the v1 cursor `r<retries>.<status>[.d<decision_id>]`. */
 interface Cursor {
   retries: number
   status: string
+  decisionId?: string
 }
 
-const CURSOR = /^r(\d+)\.([a-z_]+)$/
+const CURSOR = /^r(\d+)\.([a-z_]+)(?:\.d([A-Za-z0-9_-]+))?$/
 
 export function registerObserve(server: McpServer, tool: ToolContext, timing: ObserveTiming = OBSERVE_TIMING): void {
   server.registerTool(
@@ -93,29 +111,37 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
       const waitMs = timeout_seconds === undefined ? cap : Math.min(timeout_seconds * 1000, cap)
       const api = client(tool, ctx, ref.workspaceId)
       const wait = { waitMs, delaysMs: timing.delaysMs, signal: ctx.mcpReq.signal }
-      return ref.kind === "run" ? observeRun(api, ref, after, wait) : observeTurn(api, ref, after, wait)
+      const fallbackTimeoutMs = timing.decisionFallbackTimeoutMs ?? DEFAULT_DECISION_FALLBACK_TIMEOUT_MS
+      return ref.kind === "run" ? observeRun(api, ref, after, wait, fallbackTimeoutMs) : observeTurn(api, ref, after, wait)
     }
   )
 }
 
-async function observeRun(api: StrataClient, ref: Handle, after: string | undefined, wait: Wait): Promise<CallToolResult> {
+async function observeRun(
+  api: StrataClient,
+  ref: Handle,
+  after: string | undefined,
+  wait: Wait,
+  fallbackTimeoutMs: number
+): Promise<CallToolResult> {
   let cursor = after === undefined ? undefined : parseCursor(after)
   let run: Run
   try {
-    run = await readRun(api, ref.id, cursor, wait)
+    run = await readRun(api, ref.id, cursor, wait, fallbackTimeoutMs)
   } catch (err) {
     return apiFailure(err)
   }
   // A cursor ahead of the run (only after a staff rollback) describes nothing it can compare.
   if (cursor && cursor.retries > retries(run)) cursor = undefined
   const done = !!run.finalized_at
+  const decision = pendingDecisionOf(run)
   const out: Record<string, unknown> = {
     run_id: ref.id,
     status: run.status,
-    statusMessage: statusMessage(run, cursor),
+    statusMessage: statusMessage(run, cursor, decision),
     attempt: retries(run) + 1,
     done,
-    after: formatCursor(run)
+    after: formatCursor(run, decision)
   }
   // An after that can't be read is treated as none, so the caller sees the current state.
   if (after !== undefined && !cursor) out.history_reset = true
@@ -124,6 +150,9 @@ async function observeRun(api: StrataClient, ref: Handle, after: string | undefi
     if (run.status !== "execution.success") {
       out.errors = (run.errors ?? []).map((e) => ({ message: e.message ?? null, code: e.error_code ?? null }))
     }
+  } else if (decision) {
+    out.pending_decision = decision
+    out.next = `Answer with run (action: "respond", run_id: "${ref.id}", decision_id: "${decision.decision_id}", and values, text, or directive), then call observe again.`
   } else {
     out.next = "Call observe again with the same handle and this after value."
   }
@@ -227,30 +256,100 @@ function gone(successor: string | undefined): Record<string, unknown> {
   }
 }
 
+async function fetchRun(
+  api: StrataClient,
+  id: string,
+  signal: AbortSignal,
+  fallbackTimeoutMs: number,
+  deadline: number | undefined,
+  lastConfirmed: { retries: number; status: string; decision: PendingDecision | null } | undefined
+): Promise<{ run: Run; confirmed?: { retries: number; status: string; decision: PendingDecision | null } }> {
+  const encodedId = encodeURIComponent(id)
+  const run = await api.get<Run>(`/run/${encodedId}`, { signal })
+  if (run.pending_decision !== undefined || run.finalized_at || run.status !== "execution.start") {
+    return { run }
+  }
+  const preserved =
+    lastConfirmed && lastConfirmed.retries === retries(run) && lastConfirmed.status === run.status
+      ? lastConfirmed.decision
+      : undefined
+  const remaining = deadline === undefined ? fallbackTimeoutMs : deadline - Date.now()
+  if (signal.aborted || remaining <= 0) {
+    return { run: preserved !== undefined ? { ...run, pending_decision: preserved } : run }
+  }
+  const timeoutMs = Math.min(fallbackTimeoutMs, remaining)
+  try {
+    const pending = await api.get<{ decision?: PendingDecision | null }>(`/run/${encodedId}/decision/pending`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    })
+    const decision = pending?.decision ?? null
+    return {
+      run: { ...run, pending_decision: decision },
+      confirmed: { retries: retries(run), status: run.status, decision }
+    }
+  } catch {
+    return { run: preserved !== undefined ? { ...run, pending_decision: preserved } : run }
+  }
+}
+
 // Reads the run until it differs from the cursor or the wait ends. Without a cursor it
 // reads once. The signature is the one an API-side wait would take.
-function readRun(api: StrataClient, id: string, cursor: Cursor | undefined, wait: Wait): Promise<Run> {
+function readRun(
+  api: StrataClient,
+  id: string,
+  cursor: Cursor | undefined,
+  wait: Wait,
+  fallbackTimeoutMs: number
+): Promise<Run> {
+  const deadline = cursor && wait.waitMs > 0 ? Date.now() + wait.waitMs : undefined
+  let lastConfirmed: { retries: number; status: string; decision: PendingDecision | null } | undefined
   return waitForChange(
-    () => api.get<Run>(`/run/${id}`),
+    async () => {
+      const { run, confirmed } = await fetchRun(api, id, wait.signal, fallbackTimeoutMs, deadline, lastConfirmed)
+      if (confirmed) lastConfirmed = confirmed
+      return run
+    },
     (run) => !cursor || changed(run, cursor),
     wait
   )
 }
 
-// A requeue between two reads shows as the retry count rising, even when both read `start`.
-function changed(run: Run, cursor: Cursor): boolean {
-  return !!run.finalized_at || retries(run) !== cursor.retries || state(run.status) !== cursor.status
+function pendingDecisionOf(run: Run): PendingDecision | undefined {
+  if (run.finalized_at) return undefined
+  const decision = run.pending_decision
+  if (!decision || typeof decision !== "object" || Array.isArray(decision)) return undefined
+  if (typeof decision.decision_id !== "string" || !decision.decision_id) return undefined
+  return decision
 }
 
-function statusMessage(run: Run, cursor: Cursor | undefined): string {
+// A requeue between two reads shows as the retry count rising, even when both read `start`.
+function changed(run: Run, cursor: Cursor): boolean {
+  const decisionId = pendingDecisionOf(run)?.decision_id
+  return (
+    !!run.finalized_at ||
+    retries(run) !== cursor.retries ||
+    state(run.status) !== cursor.status ||
+    decisionId !== cursor.decisionId
+  )
+}
+
+function statusMessage(run: Run, cursor: Cursor | undefined, decision: PendingDecision | undefined): string {
   const now = state(run.status)
   const attempt = retries(run) + 1
   if (run.finalized_at) return `Finished: ${now} (attempt ${attempt}).`
+  if (decision) {
+    if (cursor && cursor.retries === retries(run) && cursor.decisionId === decision.decision_id) {
+      return `No change since your last call; still waiting on a recovery decision (attempt ${attempt}).`
+    }
+    return `Waiting on a recovery decision (attempt ${attempt}).`
+  }
   let line: string
   const requeues = cursor ? retries(run) - cursor.retries : 0
   if (!cursor) line = `Currently ${now} (attempt ${attempt}).`
   else if (requeues > 0) {
     line = `Requeued ${requeues === 1 ? "once" : `${requeues} times`} since your last call: the run hit an error it can retry (attempt ${attempt}); now ${now}.`
+  } else if (cursor.decisionId && now === cursor.status && run.pending_decision === null) {
+    line = `Decision resolved; now ${now} (attempt ${attempt}).`
   } else if (now !== cursor.status) line = `Was ${cursor.status}, now ${now}.`
   else line = `No change since your last call; still ${now}.`
   if (now === "failed") line += " It may still be retried."
@@ -260,11 +359,17 @@ function statusMessage(run: Run, cursor: Cursor | undefined): string {
 
 function parseCursor(after: string): Cursor | undefined {
   const match = CURSOR.exec(after)
-  return match ? { retries: Number(match[1]), status: match[2] } : undefined
+  if (!match) return undefined
+  return {
+    retries: Number(match[1]),
+    status: match[2],
+    ...(match[3] ? { decisionId: match[3] } : {})
+  }
 }
 
-function formatCursor(run: Run): string {
-  return `r${retries(run)}.${state(run.status)}`
+function formatCursor(run: Run, decision?: PendingDecision): string {
+  const base = `r${retries(run)}.${state(run.status)}`
+  return decision ? `${base}.d${decision.decision_id}` : base
 }
 
 function retries(run: Run): number {
