@@ -90,21 +90,16 @@ cloudcruise workflows update <workflow_id> --file workflow.json --version-note "
 
 ## Debugging with Snapshots
 
-After a `--debug` run, use snapshot commands to diagnose failures:
+After a `--debug` run, download a node's HTML snapshot, screenshots, and metadata to diagnose failures:
 
 ```bash
 # Download HTML snapshot, screenshots, and metadata for a node
 cloudcruise snapshot fetch <session_id> <node_id>
 
-# Suggest unique XPath selectors for interactive elements
-cloudcruise snapshot suggest <session_id> <node_id>
-
-# Test an XPath selector against a snapshot
-cloudcruise snapshot test '//button[@id="submit"]' <session_id> <node_id>
-
-# Work with a local HTML file instead of fetching from the API
-cloudcruise snapshot suggest --file ./snapshots/page.html
-cloudcruise snapshot test '//input[@name="email"]' --file ./snapshots/page.html
+# Save to a custom directory, or fetch only HTML or screenshots
+cloudcruise snapshot fetch <session_id> <node_id> --output-dir ./debug
+cloudcruise snapshot fetch <session_id> <node_id> --html
+cloudcruise snapshot fetch <session_id> <node_id> --image
 ```
 
 ## All Commands
@@ -168,8 +163,6 @@ cloudcruise snapshot test '//input[@name="email"]' --file ./snapshots/page.html
 | `run snapshots <id> <node_id>` | Get debug snapshot metadata |
 | `run network <id>` | Get all recorded network traffic of a run (`--include-noise`, `--output`) |
 | `snapshot fetch <sid> <nid>` | Download HTML, screenshots, metadata (`--html`, `--image`) |
-| `snapshot suggest [sid] [nid]` | Suggest XPath selectors (`--file`, `--filter`) |
-| `snapshot test <xpath> [sid] [nid]` | Test XPath against snapshot (`--file`, `--count`) |
 | `vault list` | List vault entries (`--full`) |
 | `vault get` | Get vault entry (`--user-id`, `--domain`, `--decrypt`); additional fields as name and type unless `--decrypt` |
 | `vault create` | Create vault entry (`--user-id`, `--domain`, `--user-name`, `--password`, `--tfa-method` (repeatable), `--additional-fields-file`, `--security-questions-file`, `--secret-provider-id`, `--secret-ref`) |
