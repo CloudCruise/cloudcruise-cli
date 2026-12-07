@@ -1,0 +1,906 @@
+{
+  "openapi": "3.0.0",
+  "info": {"title":"CloudCruise API (ranking regression fixture)","version":"1.0.0"},
+  "paths": {
+    "/dispatcher/queues": {
+      "get": {
+        "summary": "List queued runs",
+        "description": "Lists the workspace's runs that are waiting in a queue for a worker or for their vault credentials, with the queue details listing runs does not give: priority, worker group, earliest start time, time spent paused and the credentials each run waits on. Runs held by a pause are not included; list paused resources to see those.\n\nReturns an array of queued runs in queue order within each worker group and priority.",
+        "tags": ["Dispatcher"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "runs.list_queued",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/error-codes": {
+      "get": {
+        "summary": "List error codes",
+        "description": "Lists the error codes in the workspace. Pass `workflow_id` to return only the codes mapped to that workflow: the codes CloudCruise classifies that workflow's failures against. A code is mapped automatically when a node in the saved workflow references its `id`.\n\nReturns each code with its name, descriptions, action and retry settings.",
+        "tags": ["Errors"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "error_codes.list",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "query",
+            "description": "Only return error codes mapped to this workflow.",
+            "schema": {"type":"string"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/error-codes/{id}": {
+      "patch": {
+        "summary": "Update an error code",
+        "description": "Updates the fields you send on an error code and leaves the rest unchanged. Renaming fails with 409 if another code in the workspace already has that name (case- and whitespace-insensitive).\n\nReturns the updated code.",
+        "tags": ["Errors"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "error_codes.update",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":false},
+        "parameters": [{"name":"id","in":"path","required":true,"description":"The ID of the error code.","schema":{"type":"string"}}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "description": {"type":"string"},
+                  "enriched_description": {"type":"string"},
+                  "error_action": {"type":"string","enum":["alert","pause_workflow","pause_credential","retry"]},
+                  "error_code": {"type":"string"},
+                  "retries": {"type":"integer"},
+                  "retry_after": {"type":"integer"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/organizations/{organization_id}/billing/history": {
+      "get": {
+        "summary": "List an organization's paid invoices",
+        "description": "Lists an organization's ten most recent paid Stripe invoices, newest first. Only organization owners can call it.\n\nReturns the invoices with their totals and links, or an empty list when the organization has never been billed.",
+        "tags": ["Organizations"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "billing.list_invoices",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {
+            "name": "organization_id",
+            "in": "path",
+            "required": true,
+            "description": "ID of the organization.",
+            "schema": {"type":"string"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/run": {
+      "post": {
+        "summary": "Start a run",
+        "description": "Starts a new browser agent run of a workflow. Use it to:\n- Start a run with input variables, including vault credential references\n- Pin the run to a workflow version or branch\n- Configure webhook notifications for run events\n- Perform a dry run to prevent writes in the target software\n\nThe run is queued and executes asynchronously; fetch the run by its session ID to follow its status and get its results.\n\nReturns the new run's session ID.",
+        "tags": ["Run"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "runs.start",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":true,"readOnlyHint":false},
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "additional_context": {"type":"object"},
+                  "capture_console_logs": {"type":"boolean"},
+                  "client_id": {"type":"string"},
+                  "debug": {"type":"boolean"},
+                  "dry_run": {"type":"string"},
+                  "encrypted_keys": {"type":"array"},
+                  "force_refresh": {"type":"boolean"},
+                  "notifications": {"type":"string"},
+                  "priority_level": {"type":"string","enum":["HIGH","LOW","MEDIUM","TEST"]},
+                  "profiling": {"type":"string"},
+                  "run_input_variables": {"type":"object"},
+                  "send_connection_string": {"type":"boolean"},
+                  "webhook": {"type":"string"},
+                  "workflow_branch_id": {"type":"string"},
+                  "workflow_id": {"type":"string"},
+                  "workflow_version": {"type":"string"},
+                  "workflow_version_number": {"type":"number"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/run/{sessionId}": {
+      "get": {
+        "summary": "Get a run's status and results",
+        "description": "Retrieves the results and execution details of one browser agent run:\n- Current execution status and outcome\n- Output data shaped by the workflow's data model\n- Errors, screenshots, screen recordings and files\n- Input variables and the vault credentials used\n\nOnly execution.success, execution.failed and execution.stopped are final, so poll until the status is one of them. When the workspace's retention policy has deleted the run's details, `details_expired` is true and only summary fields remain.\n\nReturns the run's status, output data, errors, and screenshot, recording and file URLs.",
+        "tags": ["Run"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "runs.get",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "Unique identifier of the run session, as returned when the run was started.",
+            "schema": {"type":"string"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/run/{sessionId}/debug-snapshots/{nodeId}": {
+      "get": {
+        "summary": "Get a run's debug snapshots for a node",
+        "description": "Retrieves what the page looked like when a run executed one workflow node: an HTML snapshot of the full DOM, including inlined iframe content, and the screenshots taken at that node. Page snapshots exist only for runs started with `debug: true`. Use it with a run's errors to see why a node failed.\n\nReturns a temporary URL to the page snapshot and the node's screenshot URLs.",
+        "tags": ["Run"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "runs.get_debug_snapshots",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "Unique identifier of the run session, as returned when the run was started.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "nodeId",
+            "in": "path",
+            "required": true,
+            "description": "Identifier of the workflow node, as given in the run's errors and screenshots.",
+            "schema": {"type":"string"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/run/{sessionId}/interrupt": {
+      "post": {
+        "summary": "Stop a run",
+        "description": "Stops a running run, or removes a queued run from the queue. Either way the run ends with the status `execution.stopped` and cannot be resumed. A run held by a pause (`execution.paused`) cannot be stopped this way; cancel it from the queue instead. Requires the Owner or Member workspace role.\n\nReturns whether a running run was told to stop or a queued run was cleared.",
+        "tags": ["Run"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "runs.interrupt",
+        "x-strata-hints": {"destructiveHint":true,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "Unique identifier of the run session, as returned when the run was started.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "description": "Set to `true` to stop immediately. Without it, a run with a component call whose `finally` sets `runOnCancel` first runs that cleanup, for up to 60 seconds. A second stop request also stops immediately.",
+            "schema": {"type":"string"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/runs": {
+      "get": {
+        "summary": "List runs",
+        "description": "Lists the workspace's browser agent runs, newest first. Filter by creation time, workflow, execution status, vault credential or a search keyword. Without start_time, only runs from the last 24 hours are returned. At most 10,000 runs are returned per request.\n\n**Pagination:** for more than 500 runs, set `limit` to 500 and fetch pages in turn, passing the `created_at` of the last row as `cursor` for the next request. A page with fewer rows than `limit` is the last one.\n\nReturns an array of run summaries (session ID, workflow, status, timestamps and credentials used) without output data; fetch a single run to get its results.",
+        "tags": ["Runs"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "runs.list",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {
+            "name": "start_time",
+            "in": "query",
+            "description": "ISO 8601 timestamp of the earliest run creation time to include. Cannot be older than 1 year or in the future. Defaults to 24 hours ago.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "end_time",
+            "in": "query",
+            "description": "ISO 8601 timestamp of the latest run creation time to include. Must not be before start_time or in the future.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "workflow_id",
+            "in": "query",
+            "description": "Filter runs by workflow ID. Ignored when workflow_ids is given.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Filter runs by execution status: execution.queued, execution.start, execution.paused, execution.requeued, execution.success, execution.failed or execution.stopped. Ignored when statuses is given.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "credential_id",
+            "in": "query",
+            "description": "Filter runs by vault credential (permissioned_user_id). Ignored when credential_ids is given.",
+            "schema": {"type":"string"}
+          },
+          {"name":"workflow_ids","in":"query","description":"Filter runs by several workflow IDs.","schema":{"type":"array"}},
+          {
+            "name": "credential_ids",
+            "in": "query",
+            "description": "Filter runs by several vault credential IDs (permissioned_user_id). Matches runs that used any of them.",
+            "schema": {"type":"array"}
+          },
+          {
+            "name": "credentials",
+            "in": "query",
+            "description": "Filter runs by vault credential and, optionally, domain, as a JSON array of `{\"permissioned_user_id\": \"...\", \"domain\": \"...\"}` objects (at most 100). A run matches when it used any listed credential; with a domain, only on that domain. Runs that have not started yet match when the credential is one of the candidates they may use. Expired runs did not keep their domain, so they match only entries without one. Combined with credential_id and credential_ids: a run matches when it matches any of them.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "statuses",
+            "in": "query",
+            "description": "Filter runs by several execution statuses: execution.queued, execution.start, execution.paused, execution.requeued, execution.success, execution.failed or execution.stopped.",
+            "schema": {"type":"array"}
+          },
+          {"name":"limit","in":"query","description":"Maximum number of runs to return.","schema":{"type":"number"}},
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "ISO 8601 timestamp for cursor-based pagination. Returns only runs created strictly before it. Pass the created_at of the last row of the previous page. When a page has fewer rows than limit, there are no more pages.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "description": "Search text. Matches runs whose input variables, output data or error messages contain the words (prefix match), or whose session ID, workflow ID or vault credential ID equals it exactly. Encrypted inputs are not searched.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "default_branch_only",
+            "in": "query",
+            "description": "Leave out runs started on a branch other than their workflow's default branch. Runs with no recorded branch are kept: those pinned to a workflow version, and those created before branches were recorded on runs.",
+            "schema": {"type":"boolean"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/runs/pause": {
+      "post": {
+        "summary": "Pause runs of workflows or credentials",
+        "description": "Pauses workflows or vault credentials so their queued runs are held and new runs wait with the status `execution.paused`. Requires the Owner or Member workspace role.\n\nQueued runs move to the paused queue and each sends an `execution.paused` webhook. Runs already executing are not stopped. A pause lasts until it is lifted; it does not expire.\n\nReturns the number of runs held, any worker groups that were busy and need a retry, and every paused resource after the call.",
+        "tags": ["Runs"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "runs.pause",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":false},
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expire_existing_sessions": {"type":"boolean"},
+                  "pause_resource": {"type":"string","enum":["workflow","credential"]},
+                  "reason": {"type":"string"},
+                  "resource_ids": {"type":"array"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/runs/paused": {
+      "get": {
+        "summary": "List paused workflows and credentials",
+        "description": "Lists the workflows and vault credentials paused in the workspace: manual pauses, pauses set by an error code's `pause_workflow` or `pause_credential` action, and workflows held by a closed run window. Runs of a paused resource wait with the status `execution.paused`.\n\nReturns the paused workflows and the paused credentials, each keyed by its pause key, with when and why it was paused and, for a run-window hold, when the window opens, plus `heldRuns`: how many runs each pause holds and their session IDs.",
+        "tags": ["Runs"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "runs.list_paused",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/runs/tombstones": {
+      "get": {
+        "summary": "List expired runs",
+        "description": "Lists the workspace's runs whose details the retention policy has deleted, newest first. These runs no longer appear in the list of runs. Takes the same filters and cursor pagination as listing runs, except `keyword`, which is ignored. Without start_time, only runs from the last 24 hours are returned. At most 10,000 runs are returned per request.\n\nReturns an array of run summaries (session ID, workflow, status, timestamps and credentials used), each with `details_expired` set to true.",
+        "tags": ["Runs"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "runs.list_expired",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {
+            "name": "start_time",
+            "in": "query",
+            "description": "ISO 8601 timestamp of the earliest run creation time to include. Cannot be older than 1 year or in the future. Defaults to 24 hours ago.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "end_time",
+            "in": "query",
+            "description": "ISO 8601 timestamp of the latest run creation time to include. Must not be before start_time or in the future.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "workflow_id",
+            "in": "query",
+            "description": "Filter runs by workflow ID. Ignored when workflow_ids is given.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Filter runs by execution status: execution.queued, execution.start, execution.paused, execution.requeued, execution.success, execution.failed or execution.stopped. Ignored when statuses is given.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "credential_id",
+            "in": "query",
+            "description": "Filter runs by vault credential (permissioned_user_id). Ignored when credential_ids is given.",
+            "schema": {"type":"string"}
+          },
+          {"name":"workflow_ids","in":"query","description":"Filter runs by several workflow IDs.","schema":{"type":"array"}},
+          {
+            "name": "credential_ids",
+            "in": "query",
+            "description": "Filter runs by several vault credential IDs (permissioned_user_id). Matches runs that used any of them.",
+            "schema": {"type":"array"}
+          },
+          {
+            "name": "credentials",
+            "in": "query",
+            "description": "Filter runs by vault credential and, optionally, domain, as a JSON array of `{\"permissioned_user_id\": \"...\", \"domain\": \"...\"}` objects (at most 100). A run matches when it used any listed credential; with a domain, only on that domain. Runs that have not started yet match when the credential is one of the candidates they may use. Expired runs did not keep their domain, so they match only entries without one. Combined with credential_id and credential_ids: a run matches when it matches any of them.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "statuses",
+            "in": "query",
+            "description": "Filter runs by several execution statuses: execution.queued, execution.start, execution.paused, execution.requeued, execution.success, execution.failed or execution.stopped.",
+            "schema": {"type":"array"}
+          },
+          {"name":"limit","in":"query","description":"Maximum number of runs to return.","schema":{"type":"number"}},
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "ISO 8601 timestamp for cursor-based pagination. Returns only runs created strictly before it. Pass the created_at of the last row of the previous page. When a page has fewer rows than limit, there are no more pages.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "description": "Search text. Matches runs whose input variables, output data or error messages contain the words (prefix match), or whose session ID, workflow ID or vault credential ID equals it exactly. Encrypted inputs are not searched.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "default_branch_only",
+            "in": "query",
+            "description": "Leave out runs started on a branch other than their workflow's default branch. Runs with no recorded branch are kept: those pinned to a workflow version, and those created before branches were recorded on runs.",
+            "schema": {"type":"boolean"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/runs/unpause": {
+      "post": {
+        "summary": "Unpause runs of workflows or credentials",
+        "description": "Lifts a pause so held runs can start. Requires the Owner or Member workspace role.\n\nWith `workflow` or `credential`, it removes the pause on each listed resource, including one set by an error code, and moves its held runs back to the queue. With `run_window`, it is Run now for a closed run window: it starts each listed workflow's held runs, covers runs submitted while the lift is active, and lasts until the window next opens or is edited. Workflows whose window is open are skipped.\n\nReturns the number of runs moved back to the queue and any worker groups that were busy and need a retry.",
+        "tags": ["Runs"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "runs.unpause",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":false},
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {"pause_resource":{"type":"string","enum":["workflow","credential","run_window"]},"resource_ids":{"type":"array"}}
+              }
+            }
+          }
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/session-traces/{sessionId}": {
+      "get": {
+        "summary": "Get a run's traces",
+        "description": "Lists the model calls and recorded steps of a run, node by node: what each step sent to the model and what came back. Use it to see why a vision or AI step chose what it did. Images in a trace are references; fetch them with the trace media operation.\n\nReturns the traces, newest first, with their node, input, output, timing and type.",
+        "tags": ["SessionTrace"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "traces.list",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "Unique identifier of the run session.",
+            "schema": {"type":"string"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/visual-cache/workflows/{workflowId}/nodes/{nodeId}": {
+      "get": {
+        "summary": "Get a node's cached element",
+        "description": "The visual cache stores an image of the element a vision-driven step clicked, so later runs can find and click it again without a model call. Retrieves the element cached for one node.\n\nReturns the entry's metadata and short-lived links to the cached target and anchor images, or null fields when the node has no entry.",
+        "tags": ["VisualCache"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "visual_cache.get_entry",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {
+            "name": "workflowId",
+            "in": "path",
+            "required": true,
+            "description": "Unique identifier of the workflow.",
+            "schema": {"type":"string"}
+          },
+          {
+            "name": "nodeId",
+            "in": "path",
+            "required": true,
+            "description": "Unique identifier of the workflow node.",
+            "schema": {"type":"string"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/webhooks/sessions/{sessionId}": {
+      "get": {
+        "summary": "Get webhook events for a run",
+        "description": "Retrieves every recorded webhook delivery for a run in chronological order, including recorded replays. Useful for inspecting payloads, delivery outcomes, retries and timing.\n\nReturns the deliveries with their URL, event message, outcome, errors, duration and retry count.",
+        "tags": ["Webhooks"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "webhooks.list_deliveries",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "Unique identifier of the run session.",
+            "schema": {"type":"string"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workflow-builder/agent/{conversationId}/workflow": {
+      "get": {
+        "summary": "Get the workflow the builder is editing",
+        "description": "Gets the builder's working copy of the workflow, including edits not saved yet. Use save to store it as a version. Returns the workflow, the node the builder is at and the node after it.",
+        "tags": ["WorkflowBuilderAgent"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "builder.get_workflow",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "description": "ID of the builder conversation, from the start operation",
+            "schema": {"type":"string"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workflow-components": {
+      "get": {
+        "summary": "List workflow components",
+        "description": "Lists the workflow components in the workspace, newest first. Components are reusable groups of nodes that stay linked to every workflow they are pasted into.\n\nReturns a summary of each component (id, name, audit fields). Get a component by ID for its nodes and edges.",
+        "tags": ["WorkflowComponents"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "components.list",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "responses": {"200":{"description":"OK"}}
+      },
+      "post": {
+        "summary": "Create a workflow component",
+        "description": "Creates a workflow component in the workspace from a group of nodes and their edges. The server generates its ID and saves the data as version 1. To change the data later, update the component, which creates a new version.\n\nReturns the new component with its `component_data`.",
+        "tags": ["WorkflowComponents"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "components.create",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {"componentData":{"type":"string"},"name":{"type":"string"},"sourceMetadata":{"type":"string"}}
+              }
+            }
+          }
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workflow-components/{id}": {
+      "get": {
+        "summary": "Get a workflow component",
+        "description": "Retrieves the latest version of a workflow component. To fetch an earlier version, get it by version number.\n\nReturns the component with its latest `component_data` (nodes, edges, input/output schemas, vault schema), version number and source metadata.",
+        "tags": ["WorkflowComponents"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "components.get",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [{"name":"id","in":"path","required":true,"description":"The ID of the workflow component.","schema":{"type":"string"}}],
+        "responses": {"200":{"description":"OK"}}
+      },
+      "put": {
+        "summary": "Update a workflow component and propagate it",
+        "description": "Saves new `componentData` (nodes, edges, input/output schemas, vault schema) as a new version of the component.\n\nPropagation: by default every workflow in the workspace that embeds the component gets a new version with each instance rebuilt from the new data, which replaces local edits to those instances. External edges into and out of an instance are kept, and the component's vault schema entries are merged into each workflow without overwriting its own. Set `propagate: false` to save the version without changing any workflow, list instance IDs in `skipInstanceIds` to keep them as they are, or preview the update first to find instances with local edits. A workflow that fails to update is skipped.\n\nReturns the new version number.",
+        "tags": ["WorkflowComponents"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "components.update",
+        "x-strata-hints": {"destructiveHint":true,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},
+        "parameters": [{"name":"id","in":"path","required":true,"description":"The ID of the workflow component.","schema":{"type":"string"}}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "componentData": {"type":"string"},
+                  "propagate": {"type":"boolean"},
+                  "skipInstanceIds": {"type":"array"},
+                  "sourceWorkflowId": {"type":"string"},
+                  "versionNote": {"type":"string"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workflow-components/{id}/propagation-preview": {
+      "post": {
+        "summary": "Preview which instances an update would overwrite",
+        "description": "Compares every instance of the component in the workspace's workflows against the component's current version, without changing anything. Instances that match update cleanly; instances with local edits would lose them if you update with propagation.\n\nReturns the number of clean instances and, for each edited instance, its workflow, instance ID and current nodes and edges.",
+        "tags": ["WorkflowComponents"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "components.preview_update",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [{"name":"id","in":"path","required":true,"description":"The ID of the workflow component.","schema":{"type":"string"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"type":"object","properties":{"componentData":{"type":"string"}}}}}
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workflows": {
+      "get": {
+        "summary": "List workflows",
+        "description": "Lists the workflows in the workspace, without nodes or edges. Without `limit`, the list has every workflow. To page the list, set `limit` and pass the last workflow's `id` as `cursor`; a page shorter than `limit` ends the list. Without `view`, or with `view=full`, each workflow has every field (`WorkflowSummaryDto`). `view=summary` returns only id, name, description, folder_path, default_branch_id, created_at and updated_at (`WorkflowListSummaryDto`).",
+        "tags": ["Workflows"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "workflows.list",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {"name":"limit","in":"query","description":"Most to return, newest first","schema":{"type":"number"}},
+          {"name":"cursor","in":"query","description":"Last `id` of the previous page","schema":{"type":"string"}},
+          {"name":"view","in":"query","schema":{"type":"string","enum":["full","summary"]}}
+        ],
+        "responses": {"200":{"description":"OK"}}
+      },
+      "post": {
+        "summary": "Create a workflow",
+        "description": "Creates a workflow in the caller's workspace from a full definition: nodes, edges, input and output schemas, and settings. Error codes in `error_codes` are matched to the workspace's error codes by name and description, and created when none matches. Send `id` to choose the new workflow's id. Returns the saved workflow at its first version, including `id` and `version_id`.",
+        "tags": ["Workflows"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "workflows.create",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/WorkflowBody"}}}},
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workflows/folders": {
+      "post": {
+        "summary": "Create a workflow folder",
+        "description": "Creates an empty folder at `folder_path`, so workflows can be filed under it. A path that already exists is rejected with `409`. Returns the created folder.",
+        "tags": ["Workflows"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "workflow_folders.create",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"type":"object","properties":{"folder_path":{"type":"string"}}}}}
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workflows/import": {
+      "post": {
+        "summary": "Import a workflow",
+        "description": "Creates a new workflow from a bundle returned by the workflow export operation, for example to copy a workflow to another workspace or environment. Error codes in the bundle are matched to the workspace's error codes by name and description, created when none matches, and renamed with a ` (n)` suffix on a name clash. Always creates a workflow; it never updates one. Returns the saved workflow at its first version.",
+        "tags": ["Workflows"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "workflows.import",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/WorkflowBody"}}}},
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workflows/{id}": {
+      "get": {
+        "summary": "Get a workflow",
+        "description": "Retrieves the full workflow definition including nodes, edges, and configuration, at the latest version of the workflow's default branch, or of `branch_id` when given. The workflow must belong to the caller's workspace. Returns the workflow's nodes, edges, input and output schemas, settings and version details.",
+        "tags": ["Workflows"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "workflows.get",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [
+          {"name":"id","in":"path","required":true,"description":"The ID of the workflow","schema":{"type":"string"}},
+          {
+            "name": "branch_id",
+            "in": "query",
+            "description": "Read this branch's latest version instead of the default branch's",
+            "schema": {"type":"string"}
+          }
+        ],
+        "responses": {"200":{"description":"OK"}}
+      },
+      "put": {
+        "summary": "Update a workflow",
+        "description": "Saves a new version of a workflow from its full definition. Read the workflow, change it and send it back: `nodes`, `edges`, `name`, `input_schema`, `output_schema` and `max_retries` are required, and other fields left out keep the latest version's value. The save goes to `branch_id`, or to the default branch. Send `base_version_id` to have the save rejected with `409 WORKFLOW_VERSION_CONFLICT` when someone else saved in between. Returns the saved workflow at its new version.",
+        "tags": ["Workflows"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "workflows.update",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},
+        "parameters": [{"name":"id","in":"path","required":true,"description":"The ID of the workflow","schema":{"type":"string"}}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {"$ref":"#/components/schemas/WorkflowBody"},
+                  {"type":"object","properties":{"base_version_id":{"type":"string"},"bypass_protection":{"type":"boolean"}}}
+                ]
+              }
+            }
+          }
+        },
+        "responses": {"200":{"description":"OK"}}
+      },
+      "delete": {
+        "summary": "Delete a workflow",
+        "description": "Permanently deletes a workflow and all of its versions. This cannot be undone. Requires the workspace owner role. Returns `{ success: true }`.",
+        "tags": ["Workflows"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "workflows.delete",
+        "x-strata-hints": {"destructiveHint":true,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":false},
+        "parameters": [{"name":"id","in":"path","required":true,"description":"The ID of the workflow","schema":{"type":"string"}}],
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workflows/{workflowId}/branches": {
+      "get": {
+        "summary": "List a workflow's branches",
+        "description": "Lists a workflow's branches, oldest first. `is_default` marks the branch runs use when they don't pin a version or branch, and `effectiveProtection` shows what the workspace's branch rulesets require of each one.\n\nPass a branch's `id` as `workflow_branch_id` when starting a run, or as `branch_id` when getting the workflow.\n\nReturns the branches with their latest version ID, default flag and protection.",
+        "tags": ["WorkflowBranches"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "branches.list",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true},
+        "parameters": [{"name":"workflowId","in":"path","required":true,"description":"The ID of the workflow","schema":{"type":"string"}}],
+        "responses": {"200":{"description":"OK"}}
+      },
+      "post": {
+        "summary": "Create a branch",
+        "description": "Creates a branch of a workflow, starting from the latest version of another branch (the default branch unless `fromBranchId` is given) or from a specific version (`fromVersionId`). Edits saved to the branch stay off the default branch until a pull request merges them. A name already used in the workflow is rejected with 409.\n\nReturns the new branch.",
+        "tags": ["WorkflowBranches"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "branches.create",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},
+        "parameters": [{"name":"workflowId","in":"path","required":true,"description":"The ID of the workflow","schema":{"type":"string"}}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {"fromBranchId":{"type":"string"},"fromVersionId":{"type":"string"},"name":{"type":"string"}}
+              }
+            }
+          }
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workspaces/branch-rulesets": {
+      "post": {
+        "summary": "Create a branch ruleset",
+        "description": "Creates a branch ruleset for the workspace. Only workspace owners can manage rulesets. Without targeting fields it protects nothing yet: it applies to every workflow's default branch but blocks no edits and requires no approvals until `protected` or `requireReview` is set.\n\nReturns the new ruleset.",
+        "tags": ["WorkflowBranchRulesets"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "branch_rulesets.create",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "branchPatterns": {"type":"array"},
+                  "branchTarget": {"type":"string","enum":["default_branch","all_branches","pattern"]},
+                  "bypassRoles": {"type":"array","items":{"type":"string","enum":["owner","member"]}},
+                  "enabled": {"type":"boolean"},
+                  "minApprovals": {"type":"number"},
+                  "name": {"type":"string"},
+                  "protected": {"type":"boolean"},
+                  "requireReview": {"type":"boolean"},
+                  "workflowPatterns": {"type":"array"},
+                  "workflowScope": {"type":"string","enum":["all","matching"]}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workspaces/branch-rulesets/{rulesetId}": {
+      "put": {
+        "summary": "Update a branch ruleset",
+        "description": "Changes the fields given and keeps the rest. Only workspace owners can manage rulesets. Changes apply at once to every branch the ruleset matches, including pull requests already open.\n\nReturns the updated ruleset.",
+        "tags": ["WorkflowBranchRulesets"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "branch_rulesets.update",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":false},
+        "parameters": [
+          {"name":"rulesetId","in":"path","required":true,"description":"The ID of the branch ruleset","schema":{"type":"string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "branchPatterns": {"type":"array"},
+                  "branchTarget": {"type":"string","enum":["default_branch","all_branches","pattern"]},
+                  "bypassRoles": {"type":"array","items":{"type":"string","enum":["owner","member"]}},
+                  "enabled": {"type":"boolean"},
+                  "minApprovals": {"type":"number"},
+                  "name": {"type":"string"},
+                  "protected": {"type":"boolean"},
+                  "requireReview": {"type":"boolean"},
+                  "workflowPatterns": {"type":"array"},
+                  "workflowScope": {"type":"string","enum":["all","matching"]}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    },
+    "/workspaces/credential-pause-settings": {
+      "put": {
+        "summary": "Update credential pause settings",
+        "description": "Sets when vault credentials pause after a login failure, for the workspace or, with `workflow_id`, for one workflow. Omitted fields keep their value; null makes a workflow inherit the workspace value. Pausing on a required password update can't be on while Password Update Recovery is on.\n\nReturns the saved values.",
+        "tags": ["Workspaces"],
+        "x-strata-surfaces": ["mcp"],
+        "x-strata-name": "workspaces.update_credential_pause_settings",
+        "x-strata-hints": {"destructiveHint":false,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":false},
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pause_on_account_locked": {"type":"boolean"},
+                  "pause_on_invalid_credentials": {"type":"boolean"},
+                  "pause_on_password_update": {"type":"boolean"},
+                  "pause_on_service_retired": {"type":"boolean"},
+                  "workflow_id": {"type":"string"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"200":{"description":"OK"}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "WorkflowBody": {
+        "type": "object",
+        "properties": {
+          "allow_requeue": {"type":"boolean"},
+          "branch_id": {"type":"string"},
+          "bump_type": {"type":"string","enum":["major","minor","patch"]},
+          "component_imports": {"type":"array"},
+          "conversation_id": {"type":"string"},
+          "created_at": {"type":"string"},
+          "created_by": {"type":"string"},
+          "created_via": {"type":"string"},
+          "decision_mention_slack_ids": {"type":"array"},
+          "decision_operating_hours": {"type":"object"},
+          "decision_timeout_seconds": {"type":"number"},
+          "default_branch_id": {"type":"string"},
+          "deny_requeue_past_dry_run_marker": {"type":"boolean"},
+          "description": {"type":"string"},
+          "desktop_image_id": {"type":"string"},
+          "edges": {"type":"object"},
+          "enable_action_timing_recovery": {"type":"boolean"},
+          "enable_decision_required_recovery": {"type":"boolean"},
+          "enable_error_code_generation": {"type":"boolean"},
+          "enable_error_handling": {"type":"string"},
+          "enable_extract_datamodel_recovery": {"type":"string"},
+          "enable_incorrect_form_input_recovery": {"type":"boolean"},
+          "enable_network_listener": {"type":"boolean"},
+          "enable_node_description_enrichment": {"type":"boolean"},
+          "enable_password_update_recovery": {"type":"boolean"},
+          "enable_popup_handling": {"type":"boolean"},
+          "enable_service_unavailable_recovery": {"type":"boolean"},
+          "enable_tfa_setup_recovery": {"type":"boolean"},
+          "enable_xpath_recovery": {"type":"boolean"},
+          "encrypted_keys": {"type":"array"},
+          "error_actions": {"type":"object"},
+          "error_codes": {"type":"array"},
+          "extract_network_urls": {"type":"array"},
+          "fingerprint_profile": {"type":"string","enum":["off","stable"]},
+          "folder_path": {"type":"string"},
+          "generation": {"type":"number"},
+          "gpu_spoofing": {"type":"boolean"},
+          "id": {"type":"string"},
+          "input_schema": {"type":"object"},
+          "local_components": {"type":"array"},
+          "major": {"type":"number"},
+          "manual_captcha_solve": {"type":"boolean"},
+          "max_retries": {"type":"number"},
+          "merge_parent_version_id": {"type":"string"},
+          "minor": {"type":"number"},
+          "name": {"type":"string"},
+          "nodes": {"type":"array"},
+          "output_schema": {"type":"object"},
+          "parent_version_id": {"type":"string"},
+          "patch": {"type":"number"},
+          "popup_xpaths": {"type":"array"},
+          "proxy_setting": {"type":"string","enum":["country","static","random","off","custom"]},
+          "proxy_value": {"type":"string"},
+          "release_version": {"type":"string"},
+          "run_window": {"type":"object"},
+          "skip_udp_proxying": {"type":"string"},
+          "type": {"type":"string","enum":["browser","desktop","api"]},
+          "updated_at": {"type":"string"},
+          "use_native_actions": {"type":"string"},
+          "vault_schema": {"type":"object"},
+          "version": {"type":"string"},
+          "version_id": {"type":"string"},
+          "version_note": {"type":"string"},
+          "version_number": {"type":"number"},
+          "video_record_session": {"type":"string"},
+          "workflow_id": {"type":"string"},
+          "workspace_id": {"type":"string"}
+        }
+      }
+    }
+  }
+}

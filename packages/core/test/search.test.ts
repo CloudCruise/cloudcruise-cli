@@ -305,3 +305,133 @@ test("categories are the reachable operations' tags in the spec's order", async 
 
   assert.deepEqual(await strata.categories(), ["Workflows", "Runs", "Builder"])
 })
+
+test("a large parameter or body schema does not bury a direct name match", async () => {
+  const backend = fakeBackend()
+  const manyParams = Array.from({ length: 30 }, (_, i) => ({
+    name: `filter_param_${i}`,
+    in: "query",
+    description: `Optional filter parameter number ${i} controlling extra pagination and output behavior`,
+    schema: { type: "string", enum: [`mode_${i}_alpha`, `mode_${i}_beta`] }
+  }))
+  const manyFields = Object.fromEntries(
+    Array.from({ length: 40 }, (_, i) => [`workflow_setting_${i}`, { type: "string", enum: [`opt_${i}_a`, `opt_${i}_b`] }])
+  )
+  backend.spec = {
+    openapi: "3.0.0",
+    paths: {
+      "/runs": {
+        get: {
+          summary: "List runs",
+          description: "Lists workspace runs, newest first, with filtering and cursor pagination.",
+          tags: ["Runs"],
+          "x-strata-surfaces": ["mcp"],
+          "x-strata-name": "runs.list",
+          parameters: manyParams
+        }
+      },
+      "/runs/queued": {
+        get: {
+          summary: "List queued runs",
+          description: "Lists runs waiting in a queue.",
+          tags: ["Runs"],
+          "x-strata-surfaces": ["mcp"],
+          "x-strata-name": "runs.list_queued"
+        }
+      },
+      "/runs/paused": {
+        get: {
+          summary: "List paused runs",
+          description: "Lists paused runs.",
+          tags: ["Runs"],
+          "x-strata-surfaces": ["mcp"],
+          "x-strata-name": "runs.list_paused"
+        }
+      },
+      "/traces": {
+        get: { summary: "List traces", tags: ["Traces"], "x-strata-surfaces": ["mcp"], "x-strata-name": "traces.list" }
+      },
+      "/branches": {
+        get: { summary: "List branches", tags: ["Branches"], "x-strata-surfaces": ["mcp"], "x-strata-name": "branches.list" }
+      },
+      "/workflows/{id}": {
+        put: {
+          summary: "Update a workflow",
+          description: "Saves a new version of a workflow from its full definition.",
+          tags: ["Workflows"],
+          "x-strata-surfaces": ["mcp"],
+          "x-strata-name": "workflows.update",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          requestBody: {
+            required: true,
+            content: { "application/json": { schema: { type: "object", properties: manyFields } } }
+          }
+        }
+      },
+      "/rulesets/{id}": {
+        put: { summary: "Update a ruleset", tags: ["Rulesets"], "x-strata-surfaces": ["mcp"], "x-strata-name": "rulesets.update" }
+      },
+      "/components/{id}": {
+        put: { summary: "Update a workflow component", tags: ["Components"], "x-strata-surfaces": ["mcp"], "x-strata-name": "components.update" }
+      }
+    }
+  }
+  const { strata } = setup()
+
+  assert.equal((await strata.search("list runs"))[0].name, "runs.list")
+  assert.equal((await strata.search("workflows update"))[0].name, "workflows.update")
+  // Keywords from the large schemas remain searchable too.
+  assert.equal((await strata.search("mode_17_beta"))[0].name, "runs.list")
+  assert.equal((await strata.search("opt_29_b"))[0].name, "workflows.update")
+})
+
+function rankingSpec(): any {
+  return JSON.parse(readFileSync(new URL("./fixtures/ranking.openapi.json", import.meta.url), "utf8"))
+}
+
+// Regression set from PE-2759: realistic large-schema operations alongside shorter
+// siblings so length-normalization or stopword regressions show up immediately.
+const RANKING_FIRST: [string, string][] = [
+  ["list runs", "runs.list"],
+  ["workflows update", "workflows.update"],
+  ["update a workflow", "workflows.update"],
+  ["import a workflow", "workflows.import"],
+  ["list expired runs", "runs.list_expired"],
+  ["list paused runs", "runs.list_paused"],
+  ["list queued runs", "runs.list_queued"],
+  ["get a workflow component", "components.get"],
+  ["update a workflow component", "components.update"],
+  ["create a workflow folder", "workflow_folders.create"],
+  ["start a run", "runs.start"],
+  ["stop a run", "runs.interrupt"]
+]
+const RANKING_TOP_3: [string, string][] = [
+  ["get a workflow with its nodes", "workflows.get"],
+  ["create a workflow", "workflows.create"],
+  ["base_version_id", "workflows.update"],
+  ["dry_run", "runs.start"],
+  ["cursor pagination", "runs.list"],
+  ["tombstone", "runs.list_expired"],
+  ["execution.failed", "runs.list"]
+]
+const RANKING_TOP_5: [string, string][] = [
+  ["show my recent runs", "runs.list"]
+]
+
+test("ranking regression: main operations stay near the top despite large schemas", async () => {
+  const backend = fakeBackend()
+  backend.spec = rankingSpec()
+  const { strata } = setup()
+
+  const misses: string[] = []
+  for (const [queries, depth] of [[RANKING_FIRST, 1], [RANKING_TOP_3, 3], [RANKING_TOP_5, 5]] as const) {
+    for (const [query, expected] of queries) {
+      const found = (await strata.search(query)).map((op) => op.name)
+      if (!found.slice(0, depth).includes(expected)) {
+        misses.push(`"${query}": expected ${expected} in top ${depth}, got [${found.join(", ")}]`)
+      }
+    }
+  }
+
+  assert.deepEqual(misses, [])
+})
