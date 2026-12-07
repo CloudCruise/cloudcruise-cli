@@ -5,6 +5,7 @@ import type { Operation, Plan, Surface } from "./spec.js"
 export type CallErrorKind =
   | "unknown_operation"
   | "not_read_only"
+  | "read_only"
   | "invalid_arguments"
   | "workspace_required"
   | "api_changed"
@@ -54,6 +55,8 @@ export interface SearchOptions {
 export interface CallOptions {
   /** Refuse, without sending, any operation that is not read-only. */
   readOnly?: boolean
+  /** Refuse, without sending, any operation that is read-only. */
+  writeOnly?: boolean
 }
 
 export interface CallResult {
@@ -183,6 +186,9 @@ function checkReadOnly(plan: Plan, options: CallOptions): void {
     throw new CallError("not_read_only", `${operation.name} changes data, so it can't be called here.`, {
       operation
     })
+  }
+  if (options.writeOnly && operation.hints.readOnlyHint) {
+    throw new CallError("read_only", `${operation.name} only reads data, so it can't be called here.`, { operation })
   }
 }
 
