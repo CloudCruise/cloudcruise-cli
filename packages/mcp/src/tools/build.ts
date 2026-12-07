@@ -41,6 +41,17 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
       title: "Build a workflow",
       description: `Work with the CloudCruise workflow builder agent: send it a message, starting a new builder conversation or continuing one, or answer its question; or stop its running turn, or end the conversation. The builder works in a live browser and edits the workflow. A message or answer returns the conversation_id and a handle; to follow the turn, use observe, which returns the workflow_id once the builder has saved the workflow. ${STOP} ${END}`,
       inputSchema: input,
+      outputSchema: z.object({
+        conversation_id: z.string(),
+        handle: z.string().optional(),
+        workflow_id: z.string().optional(),
+        after: z.string().optional(),
+        next: z.string().optional(),
+        conversation_cleared: z.boolean().optional(),
+        statusMessage: z.string().optional(),
+        interrupted: z.boolean().optional(),
+        ended: z.boolean().optional()
+      }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       _meta: { "anthropic/alwaysLoad": true }
     },
