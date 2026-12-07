@@ -34,7 +34,11 @@ export interface ObserveTiming {
   delaysMs: number[]
   /** The longest a client lets a call run silent, by its clientInfo name. */
   capMs: (client: string | undefined) => number
+  /** Upper bound for the legacy /decision/pending fallback lookup. */
+  decisionFallbackTimeoutMs?: number
 }
+
+const DEFAULT_DECISION_FALLBACK_TIMEOUT_MS = 5000
 
 export const OBSERVE_TIMING: ObserveTiming = { delaysMs: [1000, 2000, 5000, 10_000], capMs: waitCapMs }
 
@@ -107,16 +111,23 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
       const waitMs = timeout_seconds === undefined ? cap : Math.min(timeout_seconds * 1000, cap)
       const api = client(tool, ctx, ref.workspaceId)
       const wait = { waitMs, delaysMs: timing.delaysMs, signal: ctx.mcpReq.signal }
-      return ref.kind === "run" ? observeRun(api, ref, after, wait) : observeTurn(api, ref, after, wait)
+      const fallbackTimeoutMs = timing.decisionFallbackTimeoutMs ?? DEFAULT_DECISION_FALLBACK_TIMEOUT_MS
+      return ref.kind === "run" ? observeRun(api, ref, after, wait, fallbackTimeoutMs) : observeTurn(api, ref, after, wait)
     }
   )
 }
 
-async function observeRun(api: StrataClient, ref: Handle, after: string | undefined, wait: Wait): Promise<CallToolResult> {
+async function observeRun(
+  api: StrataClient,
+  ref: Handle,
+  after: string | undefined,
+  wait: Wait,
+  fallbackTimeoutMs: number
+): Promise<CallToolResult> {
   let cursor = after === undefined ? undefined : parseCursor(after)
   let run: Run
   try {
-    run = await readRun(api, ref.id, cursor, wait)
+    run = await readRun(api, ref.id, cursor, wait, fallbackTimeoutMs)
   } catch (err) {
     return apiFailure(err)
   }
@@ -245,14 +256,25 @@ function gone(successor: string | undefined): Record<string, unknown> {
   }
 }
 
-async function fetchRun(api: StrataClient, id: string, signal: AbortSignal): Promise<Run> {
+async function fetchRun(
+  api: StrataClient,
+  id: string,
+  signal: AbortSignal,
+  fallbackTimeoutMs: number,
+  deadline: number | undefined
+): Promise<Run> {
   const encodedId = encodeURIComponent(id)
-  const run = await api.get<Run>(`/run/${encodedId}`)
+  const run = await api.get<Run>(`/run/${encodedId}`, { signal })
   if (run.pending_decision !== undefined || run.finalized_at || run.status !== "execution.start" || signal.aborted) {
     return run
   }
+  const remaining = deadline === undefined ? fallbackTimeoutMs : deadline - Date.now()
+  if (remaining <= 0) return run
+  const timeoutMs = Math.min(fallbackTimeoutMs, remaining)
   try {
-    const pending = await api.get<{ decision?: PendingDecision | null }>(`/run/${encodedId}/decision/pending`)
+    const pending = await api.get<{ decision?: PendingDecision | null }>(`/run/${encodedId}/decision/pending`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    })
     return { ...run, pending_decision: pending?.decision ?? null }
   } catch {
     return run
@@ -261,9 +283,16 @@ async function fetchRun(api: StrataClient, id: string, signal: AbortSignal): Pro
 
 // Reads the run until it differs from the cursor or the wait ends. Without a cursor it
 // reads once. The signature is the one an API-side wait would take.
-function readRun(api: StrataClient, id: string, cursor: Cursor | undefined, wait: Wait): Promise<Run> {
+function readRun(
+  api: StrataClient,
+  id: string,
+  cursor: Cursor | undefined,
+  wait: Wait,
+  fallbackTimeoutMs: number
+): Promise<Run> {
+  const deadline = cursor && wait.waitMs > 0 ? Date.now() + wait.waitMs : undefined
   return waitForChange(
-    () => fetchRun(api, id, wait.signal),
+    () => fetchRun(api, id, wait.signal, fallbackTimeoutMs, deadline),
     (run) => !cursor || changed(run, cursor),
     wait
   )

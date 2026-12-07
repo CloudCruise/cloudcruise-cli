@@ -396,6 +396,26 @@ test("observe falls back to GET /run/{id}/decision/pending only when an older ba
   assert.equal(out.statusMessage, "Waiting on a recovery decision (attempt 1).")
 })
 
+test("observe bounds a stalled legacy /decision/pending lookup and still returns the run state", async () => {
+  const own = createHttpServer(config, {
+    observeTiming: { delaysMs: [20], capMs: () => 400, decisionFallbackTimeoutMs: 80 }
+  })
+  const url = `${await listen(own.server)}/mcp`
+  const { id, handle } = scripted([{ status: "execution.start" }])
+  api.scriptPendingDecision(id, [{ stall: true }])
+  try {
+    const t0 = Date.now()
+    const out = (await tool("observe", { handle }, url)).structuredContent!
+    const elapsed = Date.now() - t0
+    assert.ok(elapsed < 1000, `expected stalled fallback to abort quickly, took ${elapsed} ms`)
+    assert.equal(out.status, "execution.start")
+    assert.equal(out.after, "r0.start")
+    assert.equal(out.pending_decision, undefined)
+  } finally {
+    await stopMcp(own)
+  }
+})
+
 test("run with action respond posts to /run/{id}/decision/respond and returns a handle for observe", async () => {
   api.requests.length = 0
   const { id } = scripted([{ status: "execution.start", pending_decision: null }])

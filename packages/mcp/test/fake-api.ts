@@ -78,8 +78,11 @@ export interface FakeApi {
   specFetches: number
   /** Scripts a run: each GET /run/{id} returns the next read, then the last one forever. */
   scriptRun(id: string, reads: RunRead[]): void
-  /** Scripts legacy GET /run/{id}/decision/pending responses for a run. */
-  scriptPendingDecision(id: string, reads: { decision: Record<string, unknown> | null; answered_decision_id?: string | null }[]): void
+  /** Scripts legacy GET /run/{id}/decision/pending responses for a run; `{ stall: true }` holds the connection open until aborted. */
+  scriptPendingDecision(
+    id: string,
+    reads: ({ decision: Record<string, unknown> | null; answered_decision_id?: string | null } | { stall: true })[]
+  ): void
   /** Makes the next POST /run/{id}/decision/respond fail with this status and message. */
   refuseDecisionRespond(id: string, status: number, message: string, code?: string): void
   /** Scripts a conversation: each GET …/turn-state returns the next read, then the last one forever. */
@@ -96,7 +99,10 @@ export interface FakeApi {
 
 export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPEC, "utf8"))): FakeApi {
   const scripts = new Map<string, RunRead[]>()
-  const pendingDecisions = new Map<string, { decision: Record<string, unknown> | null; answered_decision_id?: string | null }[]>()
+  const pendingDecisions = new Map<
+    string,
+    ({ decision: Record<string, unknown> | null; answered_decision_id?: string | null } | { stall: true })[]
+  >()
   const decisionRefusals = new Map<string, { status: number; message: string; code?: string }>()
   const turns = new Map<string, TurnRead[]>()
   const cleared = new Map<string, string | undefined>()
@@ -175,6 +181,7 @@ export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPE
       const script = pendingDecisions.get(m[1])
       if (script) {
         const next = (script.length > 1 ? script.shift() : script[0])!
+        if ("stall" in next) return
         return send(200, { decision: next.decision, answered_decision_id: next.answered_decision_id ?? null })
       }
       return send(404, { statusCode: 404, message: `Cannot GET /run/${m[1]}/decision/pending` })
