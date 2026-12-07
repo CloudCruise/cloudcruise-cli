@@ -261,23 +261,34 @@ async function fetchRun(
   id: string,
   signal: AbortSignal,
   fallbackTimeoutMs: number,
-  deadline: number | undefined
-): Promise<Run> {
+  deadline: number | undefined,
+  lastConfirmed: { retries: number; status: string; decision: PendingDecision | null } | undefined
+): Promise<{ run: Run; confirmed?: { retries: number; status: string; decision: PendingDecision | null } }> {
   const encodedId = encodeURIComponent(id)
   const run = await api.get<Run>(`/run/${encodedId}`, { signal })
-  if (run.pending_decision !== undefined || run.finalized_at || run.status !== "execution.start" || signal.aborted) {
-    return run
+  if (run.pending_decision !== undefined || run.finalized_at || run.status !== "execution.start") {
+    return { run }
   }
+  const preserved =
+    lastConfirmed && lastConfirmed.retries === retries(run) && lastConfirmed.status === run.status
+      ? lastConfirmed.decision
+      : undefined
   const remaining = deadline === undefined ? fallbackTimeoutMs : deadline - Date.now()
-  if (remaining <= 0) return run
+  if (signal.aborted || remaining <= 0) {
+    return { run: preserved !== undefined ? { ...run, pending_decision: preserved } : run }
+  }
   const timeoutMs = Math.min(fallbackTimeoutMs, remaining)
   try {
     const pending = await api.get<{ decision?: PendingDecision | null }>(`/run/${encodedId}/decision/pending`, {
       signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     })
-    return { ...run, pending_decision: pending?.decision ?? null }
+    const decision = pending?.decision ?? null
+    return {
+      run: { ...run, pending_decision: decision },
+      confirmed: { retries: retries(run), status: run.status, decision }
+    }
   } catch {
-    return run
+    return { run: preserved !== undefined ? { ...run, pending_decision: preserved } : run }
   }
 }
 
@@ -291,8 +302,13 @@ function readRun(
   fallbackTimeoutMs: number
 ): Promise<Run> {
   const deadline = cursor && wait.waitMs > 0 ? Date.now() + wait.waitMs : undefined
+  let lastConfirmed: { retries: number; status: string; decision: PendingDecision | null } | undefined
   return waitForChange(
-    () => fetchRun(api, id, wait.signal, fallbackTimeoutMs, deadline),
+    async () => {
+      const { run, confirmed } = await fetchRun(api, id, wait.signal, fallbackTimeoutMs, deadline, lastConfirmed)
+      if (confirmed) lastConfirmed = confirmed
+      return run
+    },
     (run) => !cursor || changed(run, cursor),
     wait
   )
@@ -332,7 +348,7 @@ function statusMessage(run: Run, cursor: Cursor | undefined, decision: PendingDe
   if (!cursor) line = `Currently ${now} (attempt ${attempt}).`
   else if (requeues > 0) {
     line = `Requeued ${requeues === 1 ? "once" : `${requeues} times`} since your last call: the run hit an error it can retry (attempt ${attempt}); now ${now}.`
-  } else if (cursor.decisionId && now === cursor.status) {
+  } else if (cursor.decisionId && now === cursor.status && run.pending_decision === null) {
     line = `Decision resolved; now ${now} (attempt ${attempt}).`
   } else if (now !== cursor.status) line = `Was ${cursor.status}, now ${now}.`
   else line = `No change since your last call; still ${now}.`

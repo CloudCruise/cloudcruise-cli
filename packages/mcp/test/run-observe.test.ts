@@ -416,6 +416,17 @@ test("observe bounds a stalled legacy /decision/pending lookup and still returns
   }
 })
 
+test("observe preserves an open legacy pending_decision when the wait deadline expires instead of falsely reporting it resolved", async () => {
+  const { id, handle } = scripted([{ status: "execution.start" }])
+  api.scriptPendingDecision(id, [{ decision: SAMPLE_DECISION }])
+
+  const out = (await tool("observe", { handle, after: "r0.start.ddec_42" })).structuredContent!
+  assert.equal(out.after, "r0.start.ddec_42")
+  assert.deepEqual(out.pending_decision, SAMPLE_DECISION)
+  assert.equal(out.statusMessage, "No change since your last call; still waiting on a recovery decision (attempt 1).")
+  assert.match(String(out.next), /action: "respond"/)
+})
+
 test("run with action respond posts to /run/{id}/decision/respond and returns a handle for observe", async () => {
   api.requests.length = 0
   const { id } = scripted([{ status: "execution.start", pending_decision: null }])
