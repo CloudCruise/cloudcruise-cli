@@ -10,6 +10,7 @@ import {
   classifyRunWaitState,
   DEFAULT_RUN_WAIT_TIMEOUT_SECONDS,
   formatRunProgressLine,
+  inlinePendingDecision,
   isRunFinalized,
   matchPausedContext,
   parseWaitOptions,
@@ -127,6 +128,28 @@ test("shouldCheckPendingDecision and shouldFetchLiveView only fire on active non
     shouldCheckPendingDecision({ status: "execution.success", finalized_at: "2026-12-01T00:00:00Z" }),
     false
   )
+  assert.equal(
+    shouldCheckPendingDecision({ status: "execution.start", finalized_at: null, pending_decision: null }),
+    false
+  )
+  assert.equal(
+    shouldCheckPendingDecision({
+      status: "execution.start",
+      finalized_at: null,
+      pending_decision: { decision_id: "dec_1" }
+    }),
+    false
+  )
+  assert.deepEqual(
+    inlinePendingDecision({
+      status: "execution.start",
+      finalized_at: null,
+      pending_decision: { decision_id: "dec_1", question: "Continue?" }
+    }),
+    { decision_id: "dec_1", question: "Continue?" }
+  )
+  assert.equal(inlinePendingDecision({ status: "execution.start", finalized_at: null, pending_decision: null }), null)
+  assert.equal(inlinePendingDecision({ status: "execution.start", finalized_at: null }), null)
   assert.equal(shouldFetchLiveView({ status: "execution.queued", finalized_at: null }), false)
   assert.equal(shouldFetchLiveView({ status: "execution.start", finalized_at: null }), true)
 })
@@ -704,6 +727,94 @@ test("run start with --timeout-seconds but without --wait exits 2 before startin
     const result = await runCli(["run", "start", "wf_1", "--timeout-seconds", "10", "--base-url", baseUrl])
     assert.equal(result.code, ExitCode.BAD_ARGS)
     assert.equal(requests.length, 0)
+  } finally {
+    server.close()
+  }
+})
+
+test("run wait reads pending_decision: null inline from GET /run/{id} in 1 GET per tick without calling /decision/pending", async () => {
+  let runGets = 0
+  const { baseUrl, requests, server } = await startServer((req) => {
+    if (req.url === "/run/sess_inline_ok") {
+      runGets++
+      if (runGets === 1) {
+        return {
+          body: {
+            session_id: "sess_inline_ok",
+            status: "execution.start",
+            finalized_at: null,
+            session_retries: 0,
+            pending_decision: null
+          }
+        }
+      }
+      return {
+        body: {
+          session_id: "sess_inline_ok",
+          status: "execution.success",
+          finalized_at: "2026-12-06T20:05:00Z",
+          session_retries: 0,
+          pending_decision: null,
+          data: { ok: true }
+        }
+      }
+    }
+    return { status: 404, body: {} }
+  })
+
+  try {
+    const result = await runCli([
+      "run",
+      "wait",
+      "sess_inline_ok",
+      "--poll-seconds",
+      "0.01",
+      "--timeout-seconds",
+      "5",
+      "--base-url",
+      baseUrl
+    ])
+    assert.equal(result.code, ExitCode.SUCCESS)
+    assert.deepEqual(JSON.parse(result.stdout).data, { ok: true })
+    assert.equal(requests.filter((r) => r.url === "/run/sess_inline_ok/decision/pending").length, 0)
+    assert.equal(requests.filter((r) => r.url === "/run/sess_inline_ok").length, 2)
+  } finally {
+    server.close()
+  }
+})
+
+test("run wait exits 7 with inline pending_decision from GET /run/{id} without calling /decision/pending", async () => {
+  const decision = {
+    decision_id: "dec_inline_7",
+    question: "Confirm patient match?",
+    fields: [{ id: "choice", type: "single_choice" }],
+    free_text: true
+  }
+  const { baseUrl, requests, server } = await startServer((req) => {
+    if (req.url === "/run/sess_inline_dec") {
+      return {
+        body: {
+          session_id: "sess_inline_dec",
+          status: "execution.start",
+          finalized_at: null,
+          session_retries: 0,
+          pending_decision: decision
+        }
+      }
+    }
+    return { status: 404, body: {} }
+  })
+
+  try {
+    const result = await runCli(["run", "wait", "sess_inline_dec", "--base-url", baseUrl])
+    assert.equal(result.code, ExitCode.AWAITING_HUMAN_INPUT)
+    const out = JSON.parse(result.stdout)
+    assert.equal(out.session_id, "sess_inline_dec")
+    assert.equal(out.waiting_for, "decision")
+    assert.deepEqual(out.decision, decision)
+    assert.match(out.hint, /cloudcruise run answer-decision sess_inline_dec --decision-id dec_inline_7/)
+    assert.equal(requests.filter((r) => r.url === "/run/sess_inline_dec/decision/pending").length, 0)
+    assert.equal(requests.filter((r) => r.url === "/run/sess_inline_dec").length, 1)
   } finally {
     server.close()
   }
