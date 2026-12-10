@@ -83,6 +83,36 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
           .optional()
           .describe("How long to wait for a change; the default suits your client")
       }),
+      outputSchema: z.object({
+        run_id: z.string().optional(),
+        conversation_id: z.string().optional(),
+        workflow_id: z.string().optional(),
+        status: z.string(),
+        statusMessage: z.string(),
+        attempt: z.number().optional(),
+        done: z.boolean(),
+        after: z.string().optional(),
+        history_reset: z.boolean().optional(),
+        interrupted: z.boolean().optional(),
+        data: z.unknown().optional(),
+        errors: z
+          .array(
+            z.object({
+              message: z.string().nullable(),
+              code: z.string().nullable()
+            })
+          )
+          .optional(),
+        report: z.string().optional(),
+        question: z
+          .object({
+            prompt: z.string().nullable(),
+            fields: z.array(z.record(z.string(), z.unknown()))
+          })
+          .optional(),
+        successor_conversation_id: z.string().optional(),
+        next: z.string().optional()
+      }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { "anthropic/alwaysLoad": true }
     },

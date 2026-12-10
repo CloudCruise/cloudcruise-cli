@@ -1,5 +1,6 @@
 import type { StrataClient } from "@cloudcruise/strata"
 import type { McpServer } from "@modelcontextprotocol/server"
+import * as z from "zod/v4"
 import { apiFailure, client, structured, type ToolContext } from "./common.js"
 
 interface Me {
@@ -20,6 +21,18 @@ export function registerWhoami(server: McpServer, tool: ToolContext): void {
     {
       title: "Who am I",
       description: "Show the signed-in CloudCruise user and the workspaces they belong to.",
+      outputSchema: z.object({
+        user_id: z.string().nullable(),
+        email: z.string().nullable(),
+        workspaces: z.array(
+          z.object({
+            id: z.string(),
+            name: z.string(),
+            organization: z.string().nullable(),
+            role: z.string().nullable()
+          })
+        )
+      }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     async (ctx) => {

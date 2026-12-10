@@ -58,7 +58,11 @@ function buildOpenai(dest) {
   writeJson(join(dest, "mcp.json"), {
     $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
     mcpServers: {
-      cloudcruise: { type: "streamable-http", url: source.mcp.url, extensions: { "com.openai": { auth: openai.mcp.auth } } }
+      cloudcruise: {
+        type: "streamable-http",
+        url: openai.mcp.url ?? source.mcp.url,
+        extensions: { "com.openai": { auth: openai.mcp.auth } }
+      }
     }
   })
   mkdirSync(join(dest, "assets"))

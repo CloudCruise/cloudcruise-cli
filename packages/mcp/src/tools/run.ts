@@ -17,6 +17,11 @@ export function registerRun(server: McpServer, tool: ToolContext): void {
           .describe("The workflow's input variables, matching its input schema"),
         workspace_id: workspaceIdInput
       }),
+      outputSchema: z.object({
+        handle: z.string(),
+        run_id: z.string(),
+        next: z.string()
+      }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       _meta: { "anthropic/alwaysLoad": true }
     },

@@ -8,9 +8,11 @@ Stateless streamable HTTP: every request builds a fresh server, so any replica c
 
 | Path | |
 |---|---|
-| `POST /mcp` | MCP. Without `Authorization: Bearer …` it answers `401` with `WWW-Authenticate: Bearer resource_metadata="…", scope="openid email offline_access"`. |
-| `GET`, `DELETE /mcp` | `405` |
-| `GET /.well-known/oauth-protected-resource[/mcp]` | Protected-resource metadata: `resource` is `${MCP_PUBLIC_URL}/mcp`, the issuer is the only authorization server, `scopes_supported` is `openid email offline_access`. |
+| `POST /mcp` | Full Strata MCP (`whoami`, `search`, `call_read`, `call_write`, `run`, `observe`, `build`). Without `Authorization: Bearer …` it answers `401` with `WWW-Authenticate: Bearer resource_metadata="…", scope="openid email offline_access"`. |
+| `POST /openai/mcp` | Direct 10-tool MCP for the OpenAI plugin directory (`whoami`, `list_workflows`, `get_workflow`, `run`, `observe`, `stop_run`, `list_runs`, `get_run`, `build`, `list_vault_entries`), without generic `search`/`call_*` executors (OpenAI Plugin Guidelines §6.2(b)). |
+| `GET`, `DELETE /mcp`, `/openai/mcp` | `405` |
+| `GET /.well-known/oauth-protected-resource[/mcp]` | Protected-resource metadata for `/mcp`: `resource` is `${MCP_PUBLIC_URL}/mcp`, the issuer is the only authorization server, `scopes_supported` is `openid email offline_access`. |
+| `GET /.well-known/oauth-protected-resource/openai/mcp` | Protected-resource metadata for `/openai/mcp`: `resource` is `${MCP_PUBLIC_URL}/openai/mcp`, same issuer and scopes. |
 | `GET /healthz` | `200`, no auth |
 
 ## Tools
