@@ -7,6 +7,8 @@ import { createServer as createMcpServer, type ServerProfile, type TestHooks } f
 const OPENAI_APPS_CHALLENGE_PATH = "/.well-known/openai-apps-challenge"
 const OPENAI_APPS_CHALLENGE_TOKEN = "_xuKxsjKcvRKJpEynbjwmz8BTjtARm72yRZ8QqweEcQ"
 
+// Clients request exactly these. Without them they fall back to every scope
+// the authorization server lists, which includes `phone`.
 const SCOPES = ["openid", "email", "offline_access"]
 
 export interface McpHttpServer {
@@ -32,6 +34,8 @@ function buildEndpoint(config: Config, hooks: TestHooks, path: string, profile: 
     scopes_supported: SCOPES,
     bearer_methods_supported: ["header"]
   })
+  // The SDK never reads the Authorization header; the gate below hands it the
+  // token as authInfo, and each request gets its own McpServer bound to it.
   const handler = createMcpHandler(({ authInfo }) => createMcpServer(config, authInfo?.token ?? "", hooks, profile))
   return {
     path,
@@ -61,6 +65,8 @@ export function createHttpServer(config: Config, hooks: TestHooks = {}): McpHttp
 
   const server = createServer((req, res) => {
     const started = Date.now()
+    // "close" fires once per response, also when the client drops the request
+    // before it finishes; "finish" alone would leave aborted calls unlogged.
     res.on("close", () => logRequest(req, res, started))
 
     const path = (req.url ?? "/").split("?")[0]
@@ -84,6 +90,7 @@ export function createHttpServer(config: Config, hooks: TestHooks = {}): McpHttp
     }
     if (!validateHost(req, res) || !validateOrigin(req, res)) return
 
+    // GET and DELETE fall through to the SDK, which answers them with 405.
     if (req.method === "POST") {
       const token = bearerToken(req)
       if (!token) {
@@ -95,6 +102,7 @@ export function createHttpServer(config: Config, hooks: TestHooks = {}): McpHttp
           .end(JSON.stringify({ error: "unauthorized", error_description: "Bearer token required" }))
         return
       }
+      // Not validated here: the API authorizes every call made with it.
       Object.assign(req, { auth: { token, clientId: "", scopes: [] } })
     }
     void endpoint.nodeHandler(req, res)
@@ -113,6 +121,7 @@ function bearerToken(req: IncomingMessage): string | undefined {
   return match?.[1]
 }
 
+// Never logs headers: the Authorization header carries the user's token.
 function logRequest(req: IncomingMessage, res: ServerResponse, started: number): void {
   console.log(
     JSON.stringify({
