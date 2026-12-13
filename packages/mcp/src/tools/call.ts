@@ -19,7 +19,7 @@ export function registerCall(server: McpServer, tool: ToolContext): void {
             "The workspace to act in. Required when the operation's search result says needs_workspace_id; ignored otherwise."
           )
       }),
-      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
+      annotations: { title: "Call a CloudCruise operation", readOnlyHint: false, destructiveHint: true, openWorldHint: true }
     },
     async ({ operation, arguments: args, workspace_id }, ctx) => {
       try {

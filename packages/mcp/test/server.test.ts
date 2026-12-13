@@ -197,6 +197,8 @@ for (const { era, negotiation } of ERAS) {
     const writers = ["build", "call", "run"]
     for (const tool of tools) {
       assert.ok(tool.title, `${tool.name} title`)
+      // Claude's directory review reads the listing name from annotations.title, not the top-level title.
+      assert.equal(tool.annotations?.title, tool.title, `${tool.name} annotations.title`)
       assert.equal(tool.annotations?.readOnlyHint, !writers.includes(tool.name), `${tool.name} readOnlyHint`)
       // OpenAI's plugin review rejects a tool unless all three hints are explicit booleans; MCP defaults would read a missing destructiveHint as true.
       for (const hint of ["readOnlyHint", "destructiveHint", "openWorldHint"] as const) {
