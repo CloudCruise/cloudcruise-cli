@@ -172,12 +172,12 @@ async function observeTurn(api: StrataClient, ref: Handle, after: string | undef
 }
 
 const ENDING =
-  "Or, when you're done, end the conversation: use call with operation builder.end and arguments { conversationId: this conversation_id }."
+  "Or, when you're done, end the conversation: call build with action end and this conversation_id."
 
 // A phase this server doesn't know gets idle's hint, which holds for any stopped turn.
 const NEXT: Record<Phase, string> = {
   processing:
-    "Call observe again with the same handle and this after value. To stop the turn, use call with operation builder.interrupt and arguments { conversationId: this conversation_id }.",
+    "Call observe again with the same handle and this after value. To stop the turn, call build with action interrupt and this conversation_id.",
   "awaiting-human-input": "Answer with build (conversation_id and responses, or a message), then observe again.",
   completed: "Send the next message with build.",
   "agent-errored": "Send the next message with build.",

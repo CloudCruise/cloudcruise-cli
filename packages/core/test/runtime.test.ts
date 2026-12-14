@@ -362,6 +362,18 @@ test("readOnly refuses a write without sending it and allows a read", async () =
   assert.equal(backend.apiCalls.length, 1)
 })
 
+test("writeOnly refuses a read without sending it and allows a write", async () => {
+  const backend = fakeBackend()
+  const { strata } = setup()
+
+  const err = await callError(strata.call("workflows.list", {}, { writeOnly: true }))
+  assert.equal(err.kind, "read_only")
+  assert.equal(backend.apiCalls.length, 0)
+
+  await strata.call("runs.start", START, { writeOnly: true })
+  assert.equal(backend.apiCalls.length, 1)
+})
+
 // Drift and API errors
 
 test("a 4xx after the operation changed reports the new schema and does not retry", async () => {
