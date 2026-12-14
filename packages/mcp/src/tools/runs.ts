@@ -112,7 +112,7 @@ export function registerRunTools(server: McpServer, tool: ToolContext): void {
         runs: z.array(runSummarySchema),
         next_cursor: z.string().optional()
       }),
-      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+      annotations: { title: "List workflow runs", readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     async ({ workspace_id, workflow_id, status, start_time, end_time, keyword, limit, cursor }, ctx) => {
       const api = client(tool, ctx, workspace_id)
@@ -196,7 +196,7 @@ export function registerRunTools(server: McpServer, tool: ToolContext): void {
           })
         )
       }),
-      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+      annotations: { title: "Get a workflow run", readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     async ({ run_id }, ctx) => {
       const api = client(tool, ctx)
@@ -262,7 +262,7 @@ export function registerRunTools(server: McpServer, tool: ToolContext): void {
         status: z.string(),
         message: z.string()
       }),
-      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
+      annotations: { title: "Stop a workflow run", readOnlyHint: false, destructiveHint: true, openWorldHint: false }
     },
     async ({ workspace_id, run_id, force }, ctx) => {
       const api = client(tool, ctx, workspace_id)

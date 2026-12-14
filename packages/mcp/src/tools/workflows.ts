@@ -108,7 +108,7 @@ export function registerWorkflowTools(server: McpServer, tool: ToolContext): voi
         page_size: z.number().optional(),
         next_cursor: z.string().optional()
       }),
-      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+      annotations: { title: "List workflows", readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     async ({ workspace_id, search, folder, limit, cursor, page }, ctx) => {
       const api = client(tool, ctx, workspace_id)
@@ -175,7 +175,7 @@ export function registerWorkflowTools(server: McpServer, tool: ToolContext): voi
         input_schema: z.record(z.string(), z.unknown()),
         vault_schema: z.record(z.string(), z.unknown())
       }),
-      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+      annotations: { title: "Get a workflow", readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     async ({ workspace_id, workflow_id, version }, ctx) => {
       const api = client(tool, ctx, workspace_id)

@@ -143,6 +143,7 @@ test("/openai/mcp exposes exactly the 10 direct tools with explicit annotations,
 
   for (const tool of tools) {
     assert.ok(tool.title, `${tool.name} has title`)
+    assert.equal(tool.annotations?.title, tool.title, `${tool.name} annotations.title`)
     assert.ok(tool.description, `${tool.name} has description`)
     assert.ok(tool.outputSchema, `${tool.name} declares outputSchema`)
     assert.doesNotMatch(tool.description ?? "", /\b(call_read|call_write)\b/, `${tool.name} does not mention call_*`)

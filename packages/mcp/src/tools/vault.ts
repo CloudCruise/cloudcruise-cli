@@ -34,7 +34,7 @@ export function registerVaultTools(server: McpServer, tool: ToolContext): void {
       outputSchema: z.object({
         entries: z.array(vaultEntrySchema)
       }),
-      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+      annotations: { title: "List vault entries", readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     async ({ workspace_id, domain }, ctx) => {
       const api = client(tool, ctx, workspace_id)
