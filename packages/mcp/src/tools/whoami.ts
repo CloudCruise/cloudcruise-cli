@@ -33,7 +33,7 @@ export function registerWhoami(server: McpServer, tool: ToolContext): void {
           })
         )
       }),
-      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+      annotations: { title: "Who am I", readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     async (ctx) => {
       const api = client(tool, ctx)

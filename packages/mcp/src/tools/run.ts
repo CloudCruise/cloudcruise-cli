@@ -22,7 +22,7 @@ export function registerRun(server: McpServer, tool: ToolContext): void {
         run_id: z.string(),
         next: z.string()
       }),
-      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+      annotations: { title: "Run a workflow", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       _meta: { "anthropic/alwaysLoad": true }
     },
     async ({ workflow_id, inputs, workspace_id }, ctx) => {

@@ -52,7 +52,7 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
         interrupted: z.boolean().optional(),
         ended: z.boolean().optional()
       }),
-      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+      annotations: { title: "Build a workflow", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       _meta: { "anthropic/alwaysLoad": true }
     },
     async (args, ctx) => {

@@ -113,7 +113,7 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
         successor_conversation_id: z.string().optional(),
         next: z.string().optional()
       }),
-      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      annotations: { title: "Follow a run or builder turn", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { "anthropic/alwaysLoad": true }
     },
     async ({ handle, after, timeout_seconds }, ctx) => {
