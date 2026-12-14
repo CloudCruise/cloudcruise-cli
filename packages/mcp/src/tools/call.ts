@@ -43,7 +43,7 @@ export function registerCall(server: McpServer, tool: ToolContext): void {
               "The workspace to act in. Required when the operation's search result says needs_workspace_id; ignored otherwise."
             )
         }),
-        annotations: spec.annotations
+        annotations: { title: spec.title, ...spec.annotations }
       },
       async ({ operation, arguments: args, workspace_id }, ctx) => {
         try {
