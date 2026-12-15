@@ -141,9 +141,8 @@ cloudcruise workflows update <workflow_id> --file rollback.json --force --versio
 #    Run with --debug --wait to capture a snapshot of the landing page and wait for completion
 cloudcruise run start <workflow_id> --input '{}' --debug --wait
 
-# 2. Discover elements → validate → add nodes → run again → repeat
-cloudcruise snapshot suggest <session_id> <end_node_id>
-cloudcruise snapshot test "//input[@name='email']" <session_id> <end_node_id>
+# 2. Fetch the snapshot, inspect page HTML/screenshots, add nodes, run again, repeat
+cloudcruise snapshot fetch <session_id> <end_node_id>
 # Edit workflow.json, push and keep the new version as the working copy:
 #   cloudcruise workflows update <workflow_id> --file workflow.json --version-note "..." > next.json && mv next.json workflow.json
 cloudcruise run start <workflow_id> --input '{}' --debug --wait
@@ -307,19 +306,13 @@ esac
 
 ### Snapshots
 
-Tools for downloading debug snapshots, auto-generating XPath selectors, and validating them against the page DOM. **Use these instead of manually downloading and searching HTML.**
+Download debug snapshots (HTML, screenshots, and metadata) from a `--debug` run.
 
 ```bash
 cloudcruise snapshot fetch <session_id> <node_id>                  # Download HTML, screenshots, metadata to ./snapshots/
 cloudcruise snapshot fetch <session_id> <node_id> --output-dir dir # Custom output directory
 cloudcruise snapshot fetch <session_id> <node_id> --html           # Download only the HTML snapshot
 cloudcruise snapshot fetch <session_id> <node_id> --image          # Download only the screenshot(s)
-cloudcruise snapshot suggest <session_id> <node_id>                # Auto-suggest unique XPaths for all interactive elements
-cloudcruise snapshot suggest --file page.html                      # Suggest from a local HTML file
-cloudcruise snapshot suggest <sid> <nid> --filter input,button     # Only suggest for specific tags
-cloudcruise snapshot test "<xpath>" <session_id> <node_id>         # Test an XPath against a snapshot (check uniqueness)
-cloudcruise snapshot test "<xpath>" --file page.html               # Test against a local HTML file
-cloudcruise snapshot test "<xpath>" <sid> <nid> --count            # Only return match count
 ```
 
 ### Vault
@@ -562,8 +555,6 @@ cloudcruise run start <workflow_id> --input '{}' --debug --wait
 
 # 3. Inspect the failed node (see Debug Snapshots for timing details)
 cloudcruise snapshot fetch <new_session_id> <failed_node_id>
-cloudcruise snapshot suggest <new_session_id> <failed_node_id>
-cloudcruise snapshot test "<new_xpath>" <new_session_id> <failed_node_id>
 
 # 4. Fix and push
 cloudcruise workflows update <workflow_id> --file workflow.json --version-note "Fixed XPath for submit button"
@@ -574,19 +565,13 @@ cloudcruise run start <workflow_id> --input '{}' --wait
 
 ## Debug Snapshots
 
-After a `--debug` run, use `snapshot` commands to inspect pages and generate XPaths. Use the `node_id` from `run get` errors or from the `run get` node results.
+After a `--debug` run, use `snapshot fetch` to download page HTML, screenshots, and metadata. Use the `node_id` from `run get` errors or from the `run get` node results.
 
 ```bash
 cloudcruise snapshot fetch <session_id> <node_id>
-cloudcruise snapshot suggest <session_id> <node_id>
-cloudcruise snapshot test "//input[@name='email']" <session_id> <node_id>
 ```
 
-**`snapshot suggest`** returns JSON with each element's tag, suggested XPath, uniqueness (`match_count === 1`), alternatives, meaningful attributes, and visible text. Prioritizes `@name`, `@id`, `@data-qa`/`@data-testid`, `@aria-label`, `@placeholder`, and visible text. Filters out generated IDs and non-semantic classes.
-
-**`snapshot test`** confirms an XPath matches exactly one element (`unique: true`). Always test before pushing a workflow update.
-
-**Also view the screenshot** (saved by `snapshot fetch`) to check visibility, popups, or unexpected pages.
+**View both the HTML and the screenshot** (saved by `snapshot fetch`) to inspect selectors, visibility, popups, or unexpected pages.
 
 If `snapshot fetch` reports no HTML, the run was not `--debug`. Re-run with `--debug`.
 
