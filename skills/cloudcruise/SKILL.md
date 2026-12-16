@@ -140,8 +140,11 @@ cloudcruise workflows update <workflow_id> --file rollback.json --force --versio
 cloudcruise workflows export <workflow_id> > bundle.json
 # Edit bundle.json:
 # - Set "type": "api" and "enable_decision_required_recovery": false
-# - Set START.parameters.url to "" (and optional START.parameters.auth_expired_when)
-# - Remove browser-only nodes (e.g. inline login fallback) and wire session-check false → END
+# - Set START.parameters.url to "" (and START.parameters.auth_expired_when if expired sessions return
+#   something other than HTTP 401; auth_expired_when raises AUTH-EXPIRED to trigger the bound login workflow)
+# - Remove browser-only nodes (e.g. inline login fallback); on the session-check BOOL_CONDITION,
+#   remove clear_cookies_on_false, set error_on_false_message to a workspace error-code ID
+#   (so an invalid session fails the run instead of succeeding silently), and wire false → END
 # - Keep every referenced error code ID listed in bundle.error_codes
 cloudcruise workflows import --file bundle.json
 ```
