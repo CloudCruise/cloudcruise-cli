@@ -93,6 +93,8 @@ cloudcruise workflows update <workflow_id> --stdin --version-note "..."         
 cloudcruise workflows update <workflow_id> --file w.json --force                 # Overwrite even if a newer version exists
 cloudcruise workflows update <workflow_id> --file w.json --release-version 3.0.0 # Save as release 3.0.0 instead of the automatic bump
 cloudcruise workflows validate-input <workflow_id> --file payload.json           # Validate a run input payload against the saved input schema
+cloudcruise workflows export <workflow_id>                                       # Export workflow as a portable bundle (includes error_codes)
+cloudcruise workflows import --file bundle.json                                  # Import a bundle, creating a new workflow (--stdin also accepted)
 cloudcruise workflows delete <workflow_id> [<workflow_id>...]                     # Permanently delete workflows (no confirmation)
 ```
 
@@ -131,6 +133,23 @@ cloudcruise workflows update <workflow_id> --file rollback.json --force --versio
 ```
 
 **Login workflow edit pattern:** For existing login workflows, make the first three nodes `START (logged-in destination URL)` → `IF (already logged in?)` → false branch login recovery. On the false branch, set `clear_cookies_on_false: true`, then add a `NAVIGATE` node to the login page before the credential-entry steps.
+
+**Export, import, and API workflows (`type: "api"`):** `workflows export <id>` outputs a portable workflow bundle (including `error_codes`); `workflows import --file bundle.json` (or `--stdin`) always creates a new workflow in the target workspace and reuses matching error codes. Use this pattern to copy workflows across environments or to create a browserless `type: "api"` workflow from a browser workflow that already uses `API_FLOW` nodes:
+
+```bash
+cloudcruise workflows export <workflow_id> > bundle.json
+# Edit bundle.json:
+# - Set "type": "api" and "enable_decision_required_recovery": false
+# - Set START.parameters.url to "" (and START.parameters.auth_expired_when if expired sessions return
+#   something other than HTTP 401; auth_expired_when raises AUTH-EXPIRED to trigger the bound login workflow)
+# - Remove browser-only nodes (e.g. inline login fallback); on the session-check BOOL_CONDITION,
+#   remove clear_cookies_on_false, set error_on_false_message to a workspace error-code ID
+#   (so an invalid session fails the run instead of succeeding silently), and wire false → END
+# - Keep every referenced error code ID listed in bundle.error_codes
+cloudcruise workflows import --file bundle.json
+```
+
+Saving or importing a `type: "api"` workflow rejects disallowed nodes or browser-only refs with `400 API_WORKFLOW_INVALID` (allowed actions: `START`, `API_FLOW`, `TRANSFORM`, `BOOL_CONDITION` with `execution: "STATIC"`, `LOOP`, `DELAY`, `END`). API workflows run using the vault entry's saved session and rely on a bound login workflow to refresh expired sessions (`AUTH-EXPIRED`). See the `cloudcruise-workflow-dsl` skill for full `type: "api"` and `API_FLOW` rules (`auth_expired_when`, `$cookie`/`$localStorage`/`$sessionStorage`, `$idempotencyKey()`, `end_here_on_dry_run`).
 
 **Download capture pattern:** In manual workflow edits, add a `FILE_DOWNLOAD` node immediately after any `CLICK` that triggers a download. The builder adds this automatically; direct workflow edits do not.
 
