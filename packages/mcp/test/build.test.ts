@@ -298,22 +298,19 @@ test("build answers the pending question by its message id", async () => {
   assert.equal(result.structuredContent!.after, next.after)
 })
 
-// Agents key a login answer by the variableName observe shows beside the name. The builder
-// reads only the name, so the answer used to be accepted and silently never bind (PE-3106).
-test("build sends an answer keyed by a field's variableName under the field's name", async () => {
+// Agents keyed login answers by the variableName observe shows beside the name. The builder
+// reads only the name, so the answer was accepted and silently never bound (PE-3106). build
+// refuses it before sending and names the key to use, so the agent resends correctly.
+test("build refuses an answer keyed by a field's variableName and names the field's answer_key", async () => {
   const login = { name: "Portal login", variableName: "PORTAL", type: "auth" }
   const { id } = conversation([
-    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q8", fields: [login] } },
-    { phase: "processing", turnId: TURN_A }
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q8", fields: [login] } }
   ])
   api.requests.length = 0
-  const credential = { permissioned_user_id: "u1", domain: "https://portal.example.com" }
-  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { PORTAL: credential } })
-  assert.ok(!result.isError, result.content[0].text)
-  assert.deepEqual(sent(`/workflow-builder/agent/${id}/respond`)[0].body, {
-    messageId: "q8",
-    responses: { "Portal login": credential }
-  })
+  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { PORTAL: {} } })
+  assert.ok(result.isError)
+  assert.match(result.content[0].text as string, /"PORTAL" is the variableName of "Portal login".*answer_key: "Portal login"/)
+  assert.equal(sent(`/workflow-builder/agent/${id}/respond`).length, 0)
 })
 
 // A key that names no field would be stored and never read, and the turn would resume as answered.
@@ -324,7 +321,7 @@ test("build refuses an answer whose key names no field, without a request", asyn
   api.requests.length = 0
   const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { USER: {} } })
   assert.ok(result.isError)
-  assert.match(result.content[0].text as string, /No field named "USER".*"Portal login"/)
+  assert.match(result.content[0].text as string, /"USER" names no field.*"Portal login"/)
   assert.equal(sent(`/workflow-builder/agent/${id}/respond`).length, 0)
 })
 

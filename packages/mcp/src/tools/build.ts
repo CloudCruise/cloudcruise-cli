@@ -192,33 +192,26 @@ async function answer(
   return { turnId: openTurn(reply) }
 }
 
-// The builder reads each answer by its field's name; agents often key one by the
-// variableName observe shows beside it, which the API would otherwise drop unread.
+// The builder reads each answer by its field's name only. An answer under any other key,
+// such as the variableName observe shows beside it, would be stored and never read.
 function keyByField(
   fields: Record<string, unknown>[],
   responses: Record<string, unknown>
 ): { refused: CallToolResult } | { responses: Record<string, unknown> } {
   const names = fields.map((f) => f.name).filter((n): n is string => typeof n === "string")
   if (names.length === 0) return { responses }
-  const keyed: Record<string, unknown> = {}
-  const unknown: string[] = []
-  for (const [key, value] of Object.entries(responses)) {
-    if (names.includes(key) || key.includes("\u0000")) {
-      keyed[key] = value
-      continue
-    }
-    const byVariable = fields.filter((f) => f.type !== "error" && f.variableName === key)
-    if (byVariable.length === 1 && typeof byVariable[0].name === "string") keyed[byVariable[0].name] = value
-    else unknown.push(key)
+  const hints = Object.keys(responses)
+    .filter((key) => !names.includes(key) && !key.includes("\u0000"))
+    .map((key) => {
+      const owner = fields.find((f) => f.variableName === key)
+      return owner ? `"${key}" is the variableName of "${owner.name}"` : `"${key}" names no field`
+    })
+  if (hints.length === 0) return { responses }
+  return {
+    refused: errorResult(
+      `${hints.join("; ")}. Key each answer by the field's answer_key: ${names.map((n) => `"${n}"`).join(", ")}.`
+    )
   }
-  if (unknown.length) {
-    return {
-      refused: errorResult(
-        `No field named ${unknown.map((k) => `"${k}"`).join(", ")} in the builder's question. Key each answer by the field's answer_key: ${names.map((n) => `"${n}"`).join(", ")}.`
-      )
-    }
-  }
-  return { responses: keyed }
 }
 
 // The conversation exists but the message didn't reach it: an error that still carries the handle.
