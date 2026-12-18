@@ -252,7 +252,7 @@ test("a second question in the same turn is seen", async () => {
     { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q2", prompt: "Which plan now?", fields } }
   ])
   const first = (await tool("observe", { handle })).structuredContent!
-  assert.deepEqual(first.question, { prompt: "Which plan?", fields })
+  assert.deepEqual(first.question, { prompt: "Which plan?", fields: fields.map((f) => ({ ...f, answer_key: f.name })) })
   assert.ok(!JSON.stringify(first).includes("q1"), "question id stays with the server")
   const second = (await tool("observe", { handle, after: first.after })).structuredContent!
   assert.equal(second.statusMessage, "The builder asked another question.")
@@ -296,6 +296,75 @@ test("build answers the pending question by its message id", async () => {
   // The answered turn keeps its id: build's after is what observe reads next.
   const next = (await tool("observe", { handle: result.structuredContent!.handle as string })).structuredContent!
   assert.equal(result.structuredContent!.after, next.after)
+})
+
+// Agents keyed login answers by the variableName observe shows beside the name. The builder
+// reads only the name, so the answer was accepted and silently never bound (PE-3106). build
+// refuses it before sending and names the key to use, so the agent resends correctly.
+test("build refuses an answer keyed by a field's variableName and names the field's answer_key", async () => {
+  const login = { name: "Portal login", variableName: "PORTAL", type: "auth" }
+  const { id } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q8", fields: [login] } }
+  ])
+  api.requests.length = 0
+  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { PORTAL: {} } })
+  assert.ok(result.isError)
+  assert.match(result.content[0].text as string, /"PORTAL" is the variableName of "Portal login".*answer_key: "Portal login"/)
+  assert.equal(sent(`/workflow-builder/agent/${id}/respond`).length, 0)
+})
+
+// A key that names no field would be stored and never read, and the turn would resume as answered.
+test("build refuses an answer whose key names no field, without a request", async () => {
+  const { id } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q9", fields: [{ name: "Portal login", type: "auth" }] } }
+  ])
+  api.requests.length = 0
+  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { USER: {} } })
+  assert.ok(result.isError)
+  assert.match(result.content[0].text as string, /"USER" names no field.*"Portal login"/)
+  assert.equal(sent(`/workflow-builder/agent/${id}/respond`).length, 0)
+})
+
+// observe tells the agent which key to answer under, so it doesn't guess between name and variableName.
+test("observe gives each answerable field its answer_key", async () => {
+  const { id } = conversation([
+    {
+      phase: "awaiting-human-input",
+      turnId: TURN_A,
+      humanInput: { messageId: "q1", fields: [{ name: "Portal login", variableName: "PORTAL", type: "auth" }] }
+    }
+  ])
+  const out = (await tool("observe", { handle: `v1:turn:${WORKSPACE}:${id}` })).structuredContent!
+  const question = out.question as { fields: Record<string, unknown>[] }
+  assert.equal(question.fields[0].answer_key, "Portal login")
+})
+
+// A partial answer must never read as a full one: build echoes each answer beside its field
+// and names every field left out, as the builder itself is told.
+test("build echoes each answer beside its field and names the fields left unanswered", async () => {
+  const fields = [
+    { name: "Plan", type: "select" },
+    { name: "Member ID", type: "text" }
+  ]
+  const { id } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q3", fields } },
+    { phase: "processing", turnId: TURN_A }
+  ])
+  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { Plan: "Pro" } })
+  assert.ok(!result.isError, result.content[0].text)
+  assert.deepEqual(result.structuredContent!.answers, [{ field: "Plan", answer: "Pro" }])
+  assert.deepEqual(result.structuredContent!.unanswered, ["Member ID"])
+  assert.match(result.structuredContent!.statusMessage as string, /No answer for "Member ID"/)
+})
+
+test("build reports nothing unanswered when every field is answered", async () => {
+  const { id } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q4", fields: [{ name: "Plan", type: "select" }] } },
+    { phase: "processing", turnId: TURN_A }
+  ])
+  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { Plan: "Basic" } })
+  assert.deepEqual(result.structuredContent!.unanswered, [])
+  assert.equal(result.structuredContent!.statusMessage, undefined)
 })
 
 test("build with responses when no question is pending sends nothing", async () => {

@@ -160,7 +160,10 @@ async function observeTurn(api: StrataClient, ref: Handle, after: string | undef
     out.question = {
       prompt: state.humanInput.prompt ?? null,
       // A secret never travels through the model: the user types it into the dashboard.
-      fields: fields.map((f) => (f.type === "secret" ? { ...f, enter_in_dashboard: true } : f))
+      fields: fields.map((f) => {
+        if (f.type === "secret") return { ...f, enter_in_dashboard: true }
+        return typeof f.name === "string" ? { ...f, answer_key: f.name } : f
+      })
     }
   }
   let next = NEXT[state.phase] ?? NEXT.idle

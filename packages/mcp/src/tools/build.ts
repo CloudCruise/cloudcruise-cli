@@ -19,7 +19,7 @@ const input = z.object({
     .record(z.string(), z.unknown())
     .optional()
     .describe(
-      "Answers to the builder's question, keyed by field name as observe returned them. For a credential field, pass { permissioned_user_id, domain } of a vault entry."
+      "Answers to the builder's question, keyed by each field's answer_key as observe returned it (the field's name, not its variableName). For a credential field (type auth), pass { permissioned_user_id, domain } of a vault entry."
     ),
   workflow_id: z.guid().optional().describe("Start from this workflow instead of a blank one"),
   name: z.string().min(1).optional().describe("Name for a new workflow"),
@@ -50,10 +50,12 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
         // The writes return once the turn reads as processing, naming the open turn, so the
         // cursor comes from their replies; no read follows that could fail after the turn started.
         let turnId: string | undefined
+        let echoed: Echo | undefined
         if (args.responses) {
           const answered = await answer(api, id, args.responses)
           if ("refused" in answered) return answered.refused
           turnId = answered.turnId
+          echoed = { answers: answered.answers, unanswered: answered.unanswered }
         } else {
           let sent: string | undefined
           try {
@@ -82,6 +84,13 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
           out.next = "To follow the turn, call observe with this handle and after."
         } else {
           out.next = "To follow the turn, call observe with this handle, without after."
+        }
+        if (echoed) {
+          out.answers = echoed.answers
+          out.unanswered = echoed.unanswered
+          if (echoed.unanswered.length) {
+            out.statusMessage = `Sent. No answer for ${echoed.unanswered.map((n) => `"${n}"`).join(", ")}: the builder treats ${echoed.unanswered.length === 1 ? "it" : "them"} as unknown.`
+          }
         }
         if (cleared) {
           out.conversation_cleared = true
@@ -165,7 +174,7 @@ async function answer(
   api: StrataClient,
   id: string,
   responses: Record<string, unknown>
-): Promise<{ refused: CallToolResult } | { turnId?: string }> {
+): Promise<{ refused: CallToolResult } | ({ turnId?: string } & Echo)> {
   let state: TurnState
   try {
     state = await api.get<TurnState>(builderPath(id, "turn-state"))
@@ -183,8 +192,55 @@ async function answer(
   if (state.phase !== "awaiting-human-input" || !state.humanInput) {
     return { refused: errorResult("The builder isn't waiting on a question; send a message instead.") }
   }
-  const reply = await api.post<{ turnId?: unknown }>(builderPath(id, "respond"), { messageId: state.humanInput.messageId, responses })
-  return { turnId: openTurn(reply) }
+  const keyed = keyByField(state.humanInput.fields ?? [], responses)
+  if ("refused" in keyed) return keyed
+  const fields = state.humanInput.fields ?? []
+  const reply = await api.post<{ turnId?: unknown; unanswered?: unknown }>(builderPath(id, "respond"), {
+    messageId: state.humanInput.messageId,
+    responses: keyed.responses
+  })
+  return { turnId: openTurn(reply), ...echo(fields, keyed.responses, reply?.unanswered) }
+}
+
+interface Echo {
+  answers: { field: string; answer: unknown }[]
+  unanswered: string[]
+}
+
+// Each answer goes back beside its field, and every field left out is named, so a partial
+// answer never reads as a full one. The API's own list wins when it sends one.
+function echo(fields: Record<string, unknown>[], responses: Record<string, unknown>, fromApi: unknown): Echo {
+  const answers = Object.entries(responses).map(([field, answer]) => ({ field, answer }))
+  const blank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.trim() === "")
+  const unanswered =
+    Array.isArray(fromApi) && fromApi.every((n) => typeof n === "string")
+      ? (fromApi as string[])
+      : fields
+          .filter((f) => f.type !== "error" && typeof f.name === "string" && blank(responses[f.name]))
+          .map((f) => f.name as string)
+  return { answers: answers.filter((a) => !blank(a.answer)), unanswered }
+}
+
+// The builder reads each answer by its field's name only. An answer under any other key,
+// such as the variableName observe shows beside it, would be stored and never read.
+function keyByField(
+  fields: Record<string, unknown>[],
+  responses: Record<string, unknown>
+): { refused: CallToolResult } | { responses: Record<string, unknown> } {
+  const names = fields.map((f) => f.name).filter((n): n is string => typeof n === "string")
+  if (names.length === 0) return { responses }
+  const hints = Object.keys(responses)
+    .filter((key) => !names.includes(key) && !key.includes("\u0000"))
+    .map((key) => {
+      const owner = fields.find((f) => f.variableName === key)
+      return owner ? `"${key}" is the variableName of "${owner.name}"` : `"${key}" names no field`
+    })
+  if (hints.length === 0) return { responses }
+  return {
+    refused: errorResult(
+      `${hints.join("; ")}. Key each answer by the field's answer_key: ${names.map((n) => `"${n}"`).join(", ")}.`
+    )
+  }
 }
 
 // The conversation exists but the message didn't reach it: an error that still carries the handle.
