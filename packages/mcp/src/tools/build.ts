@@ -19,7 +19,7 @@ const input = z.object({
     .record(z.string(), z.unknown())
     .optional()
     .describe(
-      "Answers to the builder's question, keyed by field name as observe returned them. For a credential field, pass { permissioned_user_id, domain } of a vault entry."
+      "Answers to the builder's question, keyed by each field's answer_key as observe returned it (the field's name, not its variableName). For a credential field (type auth), pass { permissioned_user_id, domain } of a vault entry."
     ),
   workflow_id: z.guid().optional().describe("Start from this workflow instead of a blank one"),
   name: z.string().min(1).optional().describe("Name for a new workflow"),
@@ -183,8 +183,42 @@ async function answer(
   if (state.phase !== "awaiting-human-input" || !state.humanInput) {
     return { refused: errorResult("The builder isn't waiting on a question; send a message instead.") }
   }
-  const reply = await api.post<{ turnId?: unknown }>(builderPath(id, "respond"), { messageId: state.humanInput.messageId, responses })
+  const keyed = keyByField(state.humanInput.fields ?? [], responses)
+  if ("refused" in keyed) return keyed
+  const reply = await api.post<{ turnId?: unknown }>(builderPath(id, "respond"), {
+    messageId: state.humanInput.messageId,
+    responses: keyed.responses
+  })
   return { turnId: openTurn(reply) }
+}
+
+// The builder reads each answer by its field's name; agents often key one by the
+// variableName observe shows beside it, which the API would otherwise drop unread.
+function keyByField(
+  fields: Record<string, unknown>[],
+  responses: Record<string, unknown>
+): { refused: CallToolResult } | { responses: Record<string, unknown> } {
+  const names = fields.map((f) => f.name).filter((n): n is string => typeof n === "string")
+  if (names.length === 0) return { responses }
+  const keyed: Record<string, unknown> = {}
+  const unknown: string[] = []
+  for (const [key, value] of Object.entries(responses)) {
+    if (names.includes(key) || key.includes("\u0000")) {
+      keyed[key] = value
+      continue
+    }
+    const byVariable = fields.filter((f) => f.type !== "error" && f.variableName === key)
+    if (byVariable.length === 1 && typeof byVariable[0].name === "string") keyed[byVariable[0].name] = value
+    else unknown.push(key)
+  }
+  if (unknown.length) {
+    return {
+      refused: errorResult(
+        `No field named ${unknown.map((k) => `"${k}"`).join(", ")} in the builder's question. Key each answer by the field's answer_key: ${names.map((n) => `"${n}"`).join(", ")}.`
+      )
+    }
+  }
+  return { responses: keyed }
 }
 
 // The conversation exists but the message didn't reach it: an error that still carries the handle.
