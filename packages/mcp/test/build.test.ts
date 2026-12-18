@@ -339,6 +339,34 @@ test("observe gives each answerable field its answer_key", async () => {
   assert.equal(question.fields[0].answer_key, "Portal login")
 })
 
+// A partial answer must never read as a full one: build echoes each answer beside its field
+// and names every field left out, as the builder itself is told.
+test("build echoes each answer beside its field and names the fields left unanswered", async () => {
+  const fields = [
+    { name: "Plan", type: "select" },
+    { name: "Member ID", type: "text" }
+  ]
+  const { id } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q3", fields } },
+    { phase: "processing", turnId: TURN_A }
+  ])
+  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { Plan: "Pro" } })
+  assert.ok(!result.isError, result.content[0].text)
+  assert.deepEqual(result.structuredContent!.answers, [{ field: "Plan", answer: "Pro" }])
+  assert.deepEqual(result.structuredContent!.unanswered, ["Member ID"])
+  assert.match(result.structuredContent!.statusMessage as string, /No answer for "Member ID"/)
+})
+
+test("build reports nothing unanswered when every field is answered", async () => {
+  const { id } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q4", fields: [{ name: "Plan", type: "select" }] } },
+    { phase: "processing", turnId: TURN_A }
+  ])
+  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { Plan: "Basic" } })
+  assert.deepEqual(result.structuredContent!.unanswered, [])
+  assert.equal(result.structuredContent!.statusMessage, undefined)
+})
+
 test("build with responses when no question is pending sends nothing", async () => {
   const { id } = conversation([{ phase: "completed", turnId: TURN_A, report: "Done." }])
   api.requests.length = 0
