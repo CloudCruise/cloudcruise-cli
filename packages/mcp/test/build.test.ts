@@ -167,7 +167,7 @@ test("observe without after returns the turn at once", async () => {
   assert.equal(out.statusMessage, "The builder is working on it.")
   assert.equal(
     out.next,
-    "Call observe again with the same handle and this after value. To stop the turn, use call with operation builder.interrupt and arguments { conversationId: this conversation_id }."
+    "Not finished, and neither you nor the user is notified when it finishes. Call observe again now with the same handle and this after, and keep going until done is true; don't end your turn or say you'll check back. To stop the turn, use call with operation builder.interrupt and arguments { conversationId: this conversation_id }."
   )
 })
 
@@ -256,9 +256,10 @@ test("a second question in the same turn is seen", async () => {
   assert.ok(!JSON.stringify(first).includes("q1"), "question id stays with the server")
   const second = (await tool("observe", { handle, after: first.after })).structuredContent!
   assert.equal(second.statusMessage, "The builder asked another question.")
+  assert.equal(second.done, true, "a question the user must answer ends the agent's turn")
   assert.equal(
     second.next,
-    "Answer with build (conversation_id and responses, or a message), then observe again. Or, when you're done, end the conversation: use call with operation builder.end and arguments { conversationId: this conversation_id }."
+    "The builder needs the user's answer: relay its question to the user and end your turn. When they reply, answer with build (conversation_id and responses, or a message), then observe again. Or, when you're done, end the conversation: use call with operation builder.end and arguments { conversationId: this conversation_id }."
   )
 })
 
@@ -268,10 +269,37 @@ test("a secret field is marked for the dashboard, not for responses", async () =
   ])
   const out = (await tool("observe", { handle })).structuredContent!
   assert.deepEqual(out.question, { prompt: "Portal password", fields: [{ name: "password", type: "secret", enter_in_dashboard: true }] })
+  assert.equal(out.done, false, "only the user's dashboard entry moves it, so the agent keeps observing")
   assert.equal(
     out.next,
-    "Answer with build (conversation_id and responses, or a message), then observe again. Ask the user to enter each field marked enter_in_dashboard in the CloudCruise dashboard; don't send it yourself. Or, when you're done, end the conversation: use call with operation builder.end and arguments { conversationId: this conversation_id }."
+    "The builder waits on a secret the user types in the CloudCruise dashboard; don't send it yourself. Tell the user to enter each field marked enter_in_dashboard there, then call observe again now with the same handle and this after: it returns once they have, and the builder carries on. Don't end your turn."
   )
+})
+
+test("observe waits through a dashboard secret and returns when the user has entered it", async () => {
+  const question = { messageId: "q1", prompt: "MFA code", fields: [{ name: "code", type: "secret" }] }
+  const { handle } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: question },
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: question },
+    { phase: "processing", turnId: TURN_A }
+  ])
+  const first = (await tool("observe", { handle })).structuredContent!
+  assert.equal(first.done, false)
+  // The second read is the same question: observe keeps waiting instead of returning it.
+  const second = (await tool("observe", { handle, after: first.after })).structuredContent!
+  assert.equal(second.status, "processing")
+  assert.equal(second.statusMessage, "Was waiting for an answer to its question, now working on it.")
+  assert.equal(second.done, false)
+})
+
+test("a secret beside a field the user answers asks for both and ends the turn", async () => {
+  const fields = [{ name: "code", type: "secret" }, { name: "plan", type: "text" }]
+  const { handle } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q1", prompt: "Code and plan", fields } }
+  ])
+  const out = (await tool("observe", { handle })).structuredContent!
+  assert.equal(out.done, true)
+  assert.match(String(out.next), /^Ask the user to enter each field marked enter_in_dashboard in the CloudCruise dashboard; don't send it yourself\. The builder needs the user's answer: relay its question/)
 })
 
 test("observe treats a run's after, or garbage, as none on a turn handle", async () => {
@@ -442,7 +470,7 @@ test("a reply that names no turn returns the handle without after", async () => 
   const { id, handle } = conversation([{ phase: "processing", turnId: TURN_A }])
   api.replyTo(id, "message", { conversationId: id, messageId: "m1", accepted: true })
   const out = (await tool("build", { workspace_id: WORKSPACE, conversation_id: id, message: "Hi" })).structuredContent!
-  assert.deepEqual(out, { handle, conversation_id: id, next: "To follow the turn, call observe with this handle, without after." })
+  assert.deepEqual(out, { handle, conversation_id: id, next: "The builder is working, and no one is notified when it finishes. Call observe now with this handle, without after, and keep calling it until done is true before you reply." })
 })
 
 test("an answer typed as a message follows the turn it answers", async () => {

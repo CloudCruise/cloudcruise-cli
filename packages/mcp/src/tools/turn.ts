@@ -75,9 +75,15 @@ export function isGone(err: unknown): boolean {
   return err instanceof ApiError && err.code === "CONVERSATION_NOT_FOUND"
 }
 
+/** A question of secrets alone: the user's dashboard entry moves it, not the caller. */
+export function waitsOnDashboard(state: TurnState): boolean {
+  const fields = state.phase === "awaiting-human-input" ? (state.humanInput?.fields ?? []) : []
+  return fields.length > 0 && fields.every((f) => f.type === "secret")
+}
+
 // Reads the turn until it differs from the cursor or the wait ends. A stopped turn
-// returns at once: nothing changes until the caller acts. The signature is the one
-// an API-side wait would take.
+// returns at once, since nothing changes until the caller acts, except one waiting on
+// the dashboard. The signature is the one an API-side wait would take.
 export function readTurn(api: StrataClient, id: string, cursor: TurnCursor | undefined, wait: Wait): Promise<TurnState> {
   return waitForChange(
     () => api.get<TurnState>(builderPath(id, "turn-state")),
@@ -87,7 +93,7 @@ export function readTurn(api: StrataClient, id: string, cursor: TurnCursor | und
 }
 
 function turnChanged(state: TurnState, cursor: TurnCursor): boolean {
-  if (state.phase !== "processing") return true
+  if (state.phase !== "processing" && !waitsOnDashboard(state)) return true
   const now = turnCursor(state)
   return now.turn !== cursor.turn || now.phase !== cursor.phase || now.question !== cursor.question
 }

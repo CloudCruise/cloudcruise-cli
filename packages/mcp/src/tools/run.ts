@@ -32,7 +32,7 @@ export function registerRun(server: McpServer, tool: ToolContext): void {
         const out = {
           handle: formatHandle({ kind: "run", workspaceId: workspace_id, id: session_id }),
           run_id: session_id,
-          next: "The run continues on its own. To follow it, call observe with this handle."
+          next: "The run continues on its own, and no one is notified when it finishes. Call observe with this handle now, and keep calling it until done is true before you reply."
         }
         return structured(out)
       } catch (err) {

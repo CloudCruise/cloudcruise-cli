@@ -29,6 +29,8 @@ export const workspaceIdInput = z.guid().describe("The workspace to act in.")
 export interface ToolContext {
   config: Config
   token: string
+  /** The HTTP request's User-Agent, which names a client that sent its clientInfo only in initialize. */
+  userAgent?: string
 }
 
 export function client({ config, token }: ToolContext, ctx?: ServerContext, workspaceId?: string): StrataClient {
@@ -52,6 +54,12 @@ export function clientName(ctx: ServerContext): string | undefined {
   const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined
   const info = envelope?.[CLIENT_INFO_META_KEY] as { name?: unknown } | undefined
   return typeof info?.name === "string" && info.name ? info.name : undefined
+}
+
+// Which client is calling, for pacing only: its clientInfo name when the request carries one,
+// else its User-Agent. Claude's connectors speak the 2025 protocol and send `Claude-User`.
+export function clientHint(tool: ToolContext, ctx: ServerContext): string | undefined {
+  return clientName(ctx) ?? tool.userAgent
 }
 
 export function apiFailure(err: unknown): CallToolResult {
