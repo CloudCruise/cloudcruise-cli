@@ -184,7 +184,7 @@ const ENDING =
   "Or, when you're done, end the conversation: use call with operation builder.end and arguments { conversationId: this conversation_id }."
 
 /** What every unfinished result says: the agent's turn is the only thing watching. */
-export const KEEP_OBSERVING =
+const KEEP_OBSERVING =
   "Not finished, and neither you nor the user is notified when it finishes. Call observe again now with the same handle and this after, and keep going until done is true; don't end your turn or say you'll check back."
 
 const DASHBOARD_ONLY =
