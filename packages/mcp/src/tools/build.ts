@@ -24,7 +24,16 @@ const input = z.object({
     ),
   workflow_id: z.guid().optional().describe("Start from this workflow instead of a blank one"),
   name: z.string().min(1).optional().describe("Name for a new workflow"),
-  start_url: z.url().optional().describe("Where a new workflow starts")
+  start_url: z.url().optional().describe("Where a new workflow starts"),
+  credential: z
+    .object({
+      permissioned_user_id: z.string().min(1),
+      domain: z.string().min(1)
+    })
+    .optional()
+    .describe(
+      "The vault login the builder signs in with, for a new conversation: the permissioned_user_id and domain of a vault entry, as call with operation vault.list_summaries lists them."
+    )
 })
 
 type Input = z.infer<typeof input>
@@ -34,7 +43,7 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
     "build",
     {
       title: "Build a workflow",
-      description: `Send a message to the CloudCruise workflow builder agent, starting a new builder conversation or continuing one, or answer its question. The builder works in a live browser and edits the workflow. Returns the conversation_id, a handle and links.builder, the conversation's page in the CloudCruise dashboard, where the user can watch the builder and enter secrets; to follow the turn, use observe, which returns the workflow_id once the builder has saved the workflow. ${STOP} ${END}`,
+      description: `Send a message to the CloudCruise workflow builder agent, starting a new builder conversation or continuing one, or answer its question. The builder works in a live browser and edits the workflow. Before starting a conversation on a site that needs a login, list the vault (call with operation vault.list_summaries) and pass the entry whose domain matches start_url as credential; the builder can't use a stored login it isn't given. Returns the conversation_id, a handle and links.builder, the conversation's page in the CloudCruise dashboard, where the user can watch the builder and enter secrets; to follow the turn, use observe, which returns the workflow_id once the builder has saved the workflow. ${STOP} ${END}`,
       inputSchema: input,
       annotations: { title: "Build a workflow", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       _meta: { "anthropic/alwaysLoad": true }
@@ -87,6 +96,11 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
         } else {
           out.next = "To follow the turn, call observe with this handle, without after."
         }
+        if (!args.conversation_id) {
+          out.statusMessage = args.credential
+            ? `Started with the vault login ${args.credential.permissioned_user_id} on ${args.credential.domain}.`
+            : "Started without a vault login. If the site needs one, end this conversation (builder.end) and start again with credential from vault.list_summaries, or answer the builder's login question with that entry."
+        }
         if (echoed) {
           out.answers = echoed.answers
           out.unanswered = echoed.unanswered
@@ -111,8 +125,8 @@ function checkInput(args: Input): string | undefined {
     return "Pass either message or responses, not both and not neither."
   }
   if (args.conversation_id) {
-    if (args.workflow_id || args.name || args.start_url) {
-      return "workflow_id, name and start_url start a new conversation; omit them when continuing one with conversation_id."
+    if (args.workflow_id || args.name || args.start_url || args.credential) {
+      return "workflow_id, name, start_url and credential start a new conversation; omit them when continuing one with conversation_id."
     }
     return undefined
   }
@@ -131,13 +145,18 @@ function checkInput(args: Input): string | undefined {
 // A progress notification opens the response as a stream, so clients that drop a call
 // silent for 60 s keep this one; the later ones keep it from looking idle.
 async function start(api: StrataClient, args: Input, ctx: ServerContext, timing: BuildTiming): Promise<string | undefined> {
+  // Both starts bind the vault login the same way; the builder signs in with it.
+  const login = args.credential
+    ? { permissionedUserId: args.credential.permissioned_user_id, authUrl: args.credential.domain }
+    : {}
   const started = args.workflow_id
     ? api.post<{ conversationId?: unknown }>("/workflow-builder/agent/session/from-workflow", {
         workflowId: args.workflow_id,
         // Empty template inputs leave the builder's selectors with nothing to match.
-        useExampleInputs: true
+        useExampleInputs: true,
+        ...login
       })
-    : api.post<{ conversationId?: unknown }>("/workflow-builder/agent/session", { name: args.name, startUrl: args.start_url })
+    : api.post<{ conversationId?: unknown }>("/workflow-builder/agent/session", { name: args.name, startUrl: args.start_url, ...login })
   const progressToken = ctx.mcpReq._meta?.progressToken
   let timer: ReturnType<typeof setInterval> | undefined
   if (progressToken !== undefined) {
