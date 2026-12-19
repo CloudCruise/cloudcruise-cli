@@ -190,6 +190,17 @@ test("[2026-07-28] an unsupported protocol version is 400 naming the supported o
 })
 
 for (const { era, negotiation } of ERAS) {
+  test(`[${era}] the server tells the agent to observe until done, in the same turn`, async () => {
+    const client = await connect(mcpUrl, negotiation)
+    const instructions = client.getInstructions() ?? ""
+    assert.match(instructions, /Neither you nor the user is notified when a run or builder turn finishes/)
+    assert.match(instructions, /keep calling it with the after value from each result until done is true/)
+    assert.match(instructions, /never tell the user you will check back/)
+    assert.match(instructions, /answer it, then call observe again/)
+    assert.match(instructions, /enter_in_dashboard/)
+    await client.close()
+  })
+
   test(`[${era}] every tool has a title; only build, call and run may change data`, async () => {
     const client = await connect(mcpUrl, negotiation)
     const { tools } = await client.listTools()

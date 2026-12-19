@@ -37,7 +37,9 @@ export function createHttpServer(config: Config, hooks: TestHooks = {}): McpHttp
 
   // The SDK never reads the Authorization header; the gate below hands it the
   // token as authInfo, and each request gets its own McpServer bound to it.
-  const mcp = createMcpHandler(({ authInfo }) => createMcpServer(config, authInfo?.token ?? "", hooks))
+  const mcp = createMcpHandler(({ authInfo, requestInfo }) =>
+    createMcpServer(config, authInfo?.token ?? "", hooks, requestInfo?.headers.get("user-agent") ?? undefined)
+  )
   const mcpNode = toNodeHandler(mcp)
 
   const server = createServer((req, res) => {
@@ -91,7 +93,8 @@ function bearerToken(req: IncomingMessage): string | undefined {
   return match?.[1]
 }
 
-// Never logs headers: the Authorization header carries the user's token.
+// Logs no header but the User-Agent, which says which client paces its waits how; the
+// Authorization header carries the user's token.
 function logRequest(req: IncomingMessage, res: ServerResponse, started: number): void {
   console.log(
     JSON.stringify({
@@ -99,7 +102,8 @@ function logRequest(req: IncomingMessage, res: ServerResponse, started: number):
       path: (req.url ?? "/").split("?")[0],
       status: res.statusCode,
       finished: res.writableFinished,
-      ms: Date.now() - started
+      ms: Date.now() - started,
+      ua: req.headers["user-agent"]?.slice(0, 80)
     })
   )
 }
