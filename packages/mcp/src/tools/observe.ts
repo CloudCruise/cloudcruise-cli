@@ -13,6 +13,7 @@ import {
   type ToolContext,
   type Wait
 } from "./common.js"
+import { links } from "./links.js"
 import {
   END,
   GONE,
@@ -54,6 +55,7 @@ interface Run {
   status: string
   session_retries?: number | null
   finalized_at?: string | null
+  workflow_id?: string | null
   data?: unknown
   errors?: { message?: string; error_code?: string | null }[]
 }
@@ -72,7 +74,7 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
     {
       title: "Follow a run or builder turn",
       description:
-        `Follow a run started with run, or a builder turn started with build. Without after, returns the current state at once. With after (pass the after value from the last result), waits until something changes, then returns what changed. If nothing changes before the wait ends, or the call is cut off, call observe again with the same handle and after. A run's result carries its run_id; a builder turn's carries the conversation_id, and the workflow_id once the builder has saved the workflow. ${STOP} ${END}`,
+        `Follow a run started with run, or a builder turn started with build. Without after, returns the current state at once. With after (pass the after value from the last result), waits until something changes, then returns what changed. If nothing changes before the wait ends, or the call is cut off, call observe again with the same handle and after. A run's result carries its run_id; a builder turn's carries the conversation_id, and the workflow_id once the builder has saved the workflow. links holds their pages in the CloudCruise dashboard, to hand the user. ${STOP} ${END}`,
       inputSchema: z.object({
         handle: z.string().describe("The handle run or build returned"),
         after: z.string().optional().describe("The after value from the last result"),
@@ -93,12 +95,19 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
       const waitMs = timeout_seconds === undefined ? cap : Math.min(timeout_seconds * 1000, cap)
       const api = client(tool, ctx, ref.workspaceId)
       const wait = { waitMs, delaysMs: timing.delaysMs, signal: ctx.mcpReq.signal }
-      return ref.kind === "run" ? observeRun(api, ref, after, wait) : observeTurn(api, ref, after, wait)
+      const appUrl = tool.config.appUrl
+      return ref.kind === "run" ? observeRun(api, ref, after, wait, appUrl) : observeTurn(api, ref, after, wait, appUrl)
     }
   )
 }
 
-async function observeRun(api: StrataClient, ref: Handle, after: string | undefined, wait: Wait): Promise<CallToolResult> {
+async function observeRun(
+  api: StrataClient,
+  ref: Handle,
+  after: string | undefined,
+  wait: Wait,
+  appUrl: string | undefined
+): Promise<CallToolResult> {
   let cursor = after === undefined ? undefined : parseCursor(after)
   let run: Run
   try {
@@ -115,7 +124,8 @@ async function observeRun(api: StrataClient, ref: Handle, after: string | undefi
     statusMessage: statusMessage(run, cursor),
     attempt: retries(run) + 1,
     done,
-    after: formatCursor(run)
+    after: formatCursor(run),
+    links: links(appUrl, { runId: ref.id, workflowId: typeof run.workflow_id === "string" ? run.workflow_id : undefined })
   }
   // An after that can't be read is treated as none, so the caller sees the current state.
   if (after !== undefined && !cursor) out.history_reset = true
@@ -130,7 +140,13 @@ async function observeRun(api: StrataClient, ref: Handle, after: string | undefi
   return structured(out)
 }
 
-async function observeTurn(api: StrataClient, ref: Handle, after: string | undefined, wait: Wait): Promise<CallToolResult> {
+async function observeTurn(
+  api: StrataClient,
+  ref: Handle,
+  after: string | undefined,
+  wait: Wait,
+  appUrl: string | undefined
+): Promise<CallToolResult> {
   const cursor = after === undefined ? undefined : parseTurnCursor(after)
   let state: TurnState
   try {
@@ -149,13 +165,21 @@ async function observeTurn(api: StrataClient, ref: Handle, after: string | undef
   }
   // Left out when the API doesn't send it: before the builder saves, or from an API that predates the field.
   if (typeof state.workflowId === "string" && state.workflowId) out.workflow_id = state.workflowId
+  const fields = state.phase === "awaiting-human-input" ? (state.humanInput?.fields ?? []) : []
+  const secret = fields.some((f) => f.type === "secret")
+  const login = fields.some((f) => f.type === "auth")
+  const to = links(appUrl, {
+    conversationId: ref.id,
+    workflowId: out.workflow_id as string | undefined,
+    vault: login
+  })
+  out.links = to
   if (after !== undefined && !cursor) out.history_reset = true
   if (state.interrupted) {
     out.interrupted = true
     out.statusMessage = `${out.statusMessage} Its last turn was interrupted.`
   }
   if (state.phase === "completed" && state.report) out.report = state.report
-  const fields = state.phase === "awaiting-human-input" ? (state.humanInput?.fields ?? []) : []
   if (state.phase === "awaiting-human-input" && state.humanInput) {
     out.question = {
       prompt: state.humanInput.prompt ?? null,
@@ -167,8 +191,12 @@ async function observeTurn(api: StrataClient, ref: Handle, after: string | undef
     }
   }
   let next = NEXT[state.phase] ?? NEXT.idle
-  if (fields.some((f) => f.type === "secret")) {
-    next = `${next} Ask the user to enter each field marked enter_in_dashboard in the CloudCruise dashboard; don't send it yourself.`
+  if (secret) {
+    const where = to?.builder ? `on the conversation's dashboard page, ${to.builder}` : "in the CloudCruise dashboard"
+    next = `${next} Ask the user to enter each field marked enter_in_dashboard ${where}; don't send it yourself.`
+  }
+  if (login && to?.vault) {
+    next = `${next} If no vault login matches the site, the user can add one at ${to.vault}.`
   }
   out.next = state.phase === "processing" || state.phase === "ended" ? next : `${next} ${ENDING}`
   return structured(out)

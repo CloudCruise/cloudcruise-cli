@@ -564,3 +564,16 @@ test("config rejects a trailing slash", () => {
     /CLOUDCRUISE_API_BASE_URL must have no trailing slash/
   )
 })
+
+test("config derives the dashboard from a deployed API host, and takes an explicit one", () => {
+  const env = { CLOUDCRUISE_OAUTH_ISSUER: "https://issuer.example.test", MCP_PUBLIC_URL: "https://mcp.example.test" }
+  const app = (api: string, override?: string) =>
+    loadConfig({ ...env, CLOUDCRUISE_API_BASE_URL: api, ...(override ? { CLOUDCRUISE_APP_URL: override } : {}) }).appUrl
+  assert.equal(app("https://api.cloudcruise.com"), "https://app.cloudcruise.com")
+  assert.equal(app("https://staging-api.cloudcruise.app"), "https://staging.cloudcruise.app")
+  assert.equal(app("https://dev-api.cloudcruise.app"), "https://dev.cloudcruise.app")
+  // No guess for a host that names no dashboard: results then carry no links.
+  assert.equal(app("http://localhost:27980"), undefined)
+  assert.equal(app("http://localhost:27980", "http://localhost:3000"), "http://localhost:3000")
+  assert.throws(() => app("https://api.cloudcruise.com", "http://localhost:3000/"), /CLOUDCRUISE_APP_URL must have no trailing slash/)
+})
