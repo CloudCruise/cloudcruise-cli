@@ -31,7 +31,11 @@ export interface ToolContext {
   token: string
   /** The HTTP request's User-Agent, which names a client that sent its clientInfo only in initialize. */
   userAgent?: string
+  /** Which endpoint serves the tool; the OpenAI directory endpoint has no search or call tools. */
+  profile?: ServerProfile
 }
+
+export type ServerProfile = "full" | "openai"
 
 export function client({ config, token }: ToolContext, ctx?: ServerContext, workspaceId?: string): StrataClient {
   return new StrataClient({

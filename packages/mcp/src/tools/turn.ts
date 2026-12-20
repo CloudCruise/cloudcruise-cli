@@ -20,11 +20,11 @@ export interface TurnState {
 
 export const GONE = "This conversation is gone: it was cleared or has expired."
 
-/** How to stop a running turn and how to end a conversation, which the task tools don't do themselves. */
+/** How to stop a running turn and how to end a conversation. */
 export const STOP =
-  "To stop a running turn, use call with operation builder.interrupt and arguments { conversationId }; the conversation stays open for another message."
+  "To stop a running turn, call build with action interrupt and the conversation_id; the conversation stays open for another message."
 export const END =
-  "When you're done, call builder.end the same way to close the conversation and its browser. Keep the workflow_id first: observe doesn't return it once the conversation has ended, and edits the builder hasn't saved don't become a workflow version."
+  "When you're done, call build with action end and the conversation_id to close the conversation and its browser. Keep the workflow_id first: observe doesn't return it once the conversation has ended, and edits the builder hasn't saved don't become a workflow version."
 
 /** The builder's path for a conversation. */
 export function builderPath(conversationId: string, action: string): string {

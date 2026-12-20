@@ -43,7 +43,8 @@ before(async () => {
     PORT: "0",
     CLOUDCRUISE_API_BASE_URL: apiUrl,
     CLOUDCRUISE_OAUTH_ISSUER: "https://issuer.example.test/auth/v1",
-    MCP_PUBLIC_URL: "http://localhost:1"
+    MCP_PUBLIC_URL: "http://localhost:1",
+    CLOUDCRUISE_APP_URL: "https://app.example.test"
   })
   const started = await startMcp()
   mcp = started.instance
@@ -98,6 +99,10 @@ test("run starts the workflow in the workspace and returns a handle naming both"
   assert.match(String(out.handle), new RegExp(`^v1:run:${WORKSPACE}:run_[0-9a-f]+$`))
   assert.equal(out.handle, `v1:run:${WORKSPACE}:${out.run_id}`)
   assert.match(String(out.next), /observe/)
+  assert.deepEqual(out.links, {
+    run: `https://app.example.test/runs?sessionId=${out.run_id}`,
+    workflow: `https://app.example.test/workflows/${INVOICE}`
+  })
   assert.equal(api.requests.length, 1)
   assert.equal(api.requests[0].path, "/run")
   assert.equal(api.requests[0].headers["x-workspace-id"], WORKSPACE)
@@ -107,6 +112,7 @@ test("run starts the workflow in the workspace and returns a handle naming both"
   const observed = await tool("observe", { handle: out.handle })
   assert.equal(observed.structuredContent!.status, "execution.queued")
   assert.equal(observed.structuredContent!.run_id, out.run_id)
+  assert.deepEqual(observed.structuredContent!.links, out.links)
 })
 
 test("run without a workspace, or with a workflow id that isn't one, sends nothing", async () => {

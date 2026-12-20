@@ -30,7 +30,8 @@ before(async () => {
     PORT: "0",
     CLOUDCRUISE_API_BASE_URL: await listen(api.server),
     CLOUDCRUISE_OAUTH_ISSUER: "https://issuer.example.test/auth/v1",
-    MCP_PUBLIC_URL: "http://localhost:1"
+    MCP_PUBLIC_URL: "http://localhost:1",
+    CLOUDCRUISE_APP_URL: "https://app.example.test"
   })
   mcp = createHttpServer(config, HOOKS)
   mcpUrl = `${await listen(mcp.server)}/mcp`
@@ -123,7 +124,10 @@ test("build refuses inputs that don't fit, without a request", async () => {
     [{ responses: { a: 1 } }, /pass its conversation_id/],
     [{ message: "x", workflow_id: INVOICE, name: "n" }, /omit name and start_url/],
     [{ message: "x", name: "n" }, /needs name and start_url, or workflow_id/],
-    [{ message: "x" }, /needs name and start_url, or workflow_id/]
+    [{ message: "x" }, /needs name and start_url, or workflow_id/],
+    [{ action: "interrupt" }, /interrupt acts on a conversation: pass its conversation_id/],
+    [{ action: "end", conversation_id: id, message: "x" }, /end takes only workspace_id and conversation_id/],
+    [{ action: "end", workflow_id: INVOICE }, /end acts on a conversation/]
   ]
   api.requests.length = 0
   for (const [args, error] of cases) {
@@ -156,7 +160,7 @@ test("observe holds through processing and returns the report when the turn comp
   assert.equal(out.report, "Added a login step and saved.")
   assert.equal(out.statusMessage, "Was working on it, now finished the turn.")
   assert.notEqual(out.after, built.after)
-  assert.equal(out.next, "Send the next message with build. Or, when you're done, end the conversation: use call with operation builder.end and arguments { conversationId: this conversation_id }.")
+  assert.equal(out.next, "Send the next message with build. Or, when you're done, end the conversation: call build with action end and this conversation_id.")
 })
 
 test("observe without after returns the turn at once", async () => {
@@ -167,7 +171,7 @@ test("observe without after returns the turn at once", async () => {
   assert.equal(out.statusMessage, "The builder is working on it.")
   assert.equal(
     out.next,
-    "Not finished, and neither you nor the user is notified when it finishes. Call observe again now with the same handle and this after, and keep going until done is true; don't end your turn or say you'll check back. To stop the turn, use call with operation builder.interrupt and arguments { conversationId: this conversation_id }."
+    "Not finished, and neither you nor the user is notified when it finishes. Call observe again now with the same handle and this after, and keep going until done is true; don't end your turn or say you'll check back. To stop the turn, call build with action interrupt and this conversation_id."
   )
 })
 
@@ -188,7 +192,7 @@ test("observe returns the conversation id, and the workflow id once turn-state c
 test("a phase this server doesn't know gets the stopped-turn hint", async () => {
   const { handle } = conversation([{ phase: "interrupted", turnId: TURN_A }])
   const out = (await tool("observe", { handle })).structuredContent!
-  assert.equal(out.next, "Send the next message with build. Or, when you're done, end the conversation: use call with operation builder.end and arguments { conversationId: this conversation_id }.")
+  assert.equal(out.next, "Send the next message with build. Or, when you're done, end the conversation: call build with action end and this conversation_id.")
 })
 
 test("build and observe say how to stop a turn and end a conversation", async () => {
@@ -198,8 +202,10 @@ test("build and observe say how to stop a turn and end a conversation", async ()
     const { tools } = await client.listTools()
     for (const name of ["build", "observe"]) {
       const description = tools.find((t) => t.name === name)!.description!
-      assert.match(description, /operation builder\.interrupt and arguments \{ conversationId \}/, name)
-      assert.match(description, /builder\.end/, name)
+      assert.match(description, /call build with action interrupt and the conversation_id/, name)
+      assert.match(description, /call build with action end and the conversation_id/, name)
+      // The review scanners reject a tool that points at operations it doesn't expose.
+      assert.doesNotMatch(description, /builder\.(interrupt|end)|use call/, name)
     }
   } finally {
     await client.close()
@@ -259,7 +265,7 @@ test("a second question in the same turn is seen", async () => {
   assert.equal(second.done, true, "a question the user must answer ends the agent's turn")
   assert.equal(
     second.next,
-    "The builder needs the user's answer: relay its question to the user and end your turn. When they reply, answer with build (conversation_id and responses, or a message), then observe again. Or, when you're done, end the conversation: use call with operation builder.end and arguments { conversationId: this conversation_id }."
+    "The builder needs the user's answer: relay its question to the user and end your turn. When they reply, answer with build (conversation_id and responses, or a message), then observe again. Or, when you're done, end the conversation: call build with action end and this conversation_id."
   )
 })
 
@@ -270,9 +276,11 @@ test("a secret field is marked for the dashboard, not for responses", async () =
   const out = (await tool("observe", { handle })).structuredContent!
   assert.deepEqual(out.question, { prompt: "Portal password", fields: [{ name: "password", type: "secret", enter_in_dashboard: true }] })
   assert.equal(out.done, false, "only the user's dashboard entry moves it, so the agent keeps observing")
+  const page = `https://app.example.test/workflows/builder/${handle.split(":").at(-1)}`
+  assert.deepEqual(out.links, { builder: page })
   assert.equal(
     out.next,
-    "The builder waits on a secret the user types in the CloudCruise dashboard; don't send it yourself. Tell the user to enter each field marked enter_in_dashboard there, then call observe again now with the same handle and this after: it returns once they have, and the builder carries on. Don't end your turn."
+    `The builder waits on a secret the user types on the conversation's dashboard page, ${page}; don't send it yourself. Tell the user to enter each field marked enter_in_dashboard there, then call observe again now with the same handle and this after: it returns once they have, and the builder carries on. Don't end your turn.`
   )
 })
 
@@ -299,7 +307,11 @@ test("a secret beside a field the user answers asks for both and ends the turn",
   ])
   const out = (await tool("observe", { handle })).structuredContent!
   assert.equal(out.done, true)
-  assert.match(String(out.next), /^Ask the user to enter each field marked enter_in_dashboard in the CloudCruise dashboard; don't send it yourself\. The builder needs the user's answer: relay its question/)
+  const page = `https://app.example.test/workflows/builder/${handle.split(":").at(-1)}`
+  assert.ok(
+    String(out.next).startsWith(`Ask the user to enter each field marked enter_in_dashboard on the conversation's dashboard page, ${page}; don't send it yourself. The builder needs the user's answer: relay its question`),
+    String(out.next)
+  )
 })
 
 test("observe treats a run's after, or garbage, as none on a turn handle", async () => {
@@ -436,6 +448,34 @@ test("a cleared conversation: observe ends with its successor, a message follows
   assert.match(answer.content[0].text, new RegExp(`continues as ${SUCCESSOR}`))
 })
 
+test("build interrupts a running turn and keeps the conversation", async () => {
+  const { id } = conversation([{ phase: "processing", turnId: TURN_A }])
+  const out = (await tool("build", { workspace_id: WORKSPACE, conversation_id: id, action: "interrupt" })).structuredContent!
+  assert.deepEqual(out, { conversation_id: id, interrupted: true, next: "The conversation stays open: send the next message with build." })
+  const req = sent(`/workflow-builder/agent/${id}/interrupt`).at(-1)!
+  assert.equal(req.method, "POST")
+  assert.equal(req.headers["x-workspace-id"], WORKSPACE)
+})
+
+test("build ends a conversation", async () => {
+  const { id } = conversation([{ phase: "idle" }])
+  const out = (await tool("build", { workspace_id: WORKSPACE, conversation_id: id, action: "end" })).structuredContent!
+  assert.deepEqual(out, { conversation_id: id, ended: true })
+  assert.equal(sent(`/workflow-builder/agent/${id}`).at(-1)!.method, "DELETE")
+})
+
+test("interrupt and end never act on a cleared conversation's successor", async () => {
+  const { id } = conversation([{ phase: "processing", turnId: TURN_A }])
+  api.clearConversation(id, SUCCESSOR)
+  for (const action of ["interrupt", "end"]) {
+    api.requests.length = 0
+    const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, action })
+    assert.equal(result.isError, true)
+    assert.match(result.content[0].text, new RegExp(`continues as ${SUCCESSOR}; nothing was changed. To ${action} that one, call build with action ${action} and conversation_id ${SUCCESSOR}`))
+    assert.ok(!api.requests.some((r) => r.path.includes(SUCCESSOR)), `${action} left the successor alone`)
+  }
+})
+
 test("a conversation gone without a successor tells the model to start again", async () => {
   const { id, handle } = conversation([{ phase: "processing" }])
   api.clearConversation(id)
@@ -470,7 +510,12 @@ test("a reply that names no turn returns the handle without after", async () => 
   const { id, handle } = conversation([{ phase: "processing", turnId: TURN_A }])
   api.replyTo(id, "message", { conversationId: id, messageId: "m1", accepted: true })
   const out = (await tool("build", { workspace_id: WORKSPACE, conversation_id: id, message: "Hi" })).structuredContent!
-  assert.deepEqual(out, { handle, conversation_id: id, next: "The builder is working, and no one is notified when it finishes. Call observe now with this handle, without after, and keep calling it until done is true before you reply." })
+  assert.deepEqual(out, {
+    handle,
+    conversation_id: id,
+    links: { builder: `https://app.example.test/workflows/builder/${id}` },
+    next: "The builder is working, and no one is notified when it finishes. Call observe now with this handle, without after, and keep calling it until done is true before you reply."
+  })
 })
 
 test("an answer typed as a message follows the turn it answers", async () => {
@@ -480,4 +525,76 @@ test("an answer typed as a message follows the turn it answers", async () => {
   assert.equal(built.handle, handle)
   const first = (await tool("observe", { handle })).structuredContent!
   assert.equal(built.after, first.after, "the open turn's id, not the answer's message id")
+})
+
+test("build links the conversation's dashboard page, and the workflow it starts from", async () => {
+  const blank = (await tool("build", { workspace_id: WORKSPACE, message: "Go", name: "Links", start_url: "https://portal.example.test" })).structuredContent!
+  assert.deepEqual(blank.links, { builder: `https://app.example.test/workflows/builder/${STARTED_CONVERSATION}` })
+  const fromWorkflow = (await tool("build", { workspace_id: WORKSPACE, message: "Go", workflow_id: INVOICE })).structuredContent!
+  assert.deepEqual(fromWorkflow.links, {
+    builder: `https://app.example.test/workflows/builder/${STARTED_CONVERSATION}`,
+    workflow: `https://app.example.test/workflows/${INVOICE}`
+  })
+})
+
+test("observe links the saved workflow, and the vault when the builder asks for a login", async () => {
+  const { id, handle } = conversation([
+    {
+      phase: "awaiting-human-input",
+      turnId: TURN_A,
+      workflowId: INVOICE,
+      humanInput: { messageId: "q1", prompt: "Which login?", fields: [{ name: "Portal login", variableName: "PORTAL_LOGIN", type: "auth" }] }
+    }
+  ])
+  const out = (await tool("observe", { handle })).structuredContent!
+  assert.deepEqual(out.links, {
+    builder: `https://app.example.test/workflows/builder/${id}`,
+    workflow: `https://app.example.test/workflows/${INVOICE}`,
+    vault: "https://app.example.test/vault"
+  })
+  assert.match(String(out.next), /If no vault login matches the site, the user can add one at https:\/\/app\.example\.test\/vault\./)
+})
+
+test("build starts with the vault login it is given, on either start", async () => {
+  const credential = { permissioned_user_id: "ops@clinic.example", domain: "https://portal.example.test" }
+  api.requests.length = 0
+  const blank = await tool("build", { workspace_id: WORKSPACE, message: "Go", name: "Login", start_url: "https://portal.example.test/login", credential })
+  assert.ok(!blank.isError, blank.content[0].text)
+  assert.deepEqual(sent("/workflow-builder/agent/session")[0].body, {
+    name: "Login",
+    startUrl: "https://portal.example.test/login",
+    permissionedUserId: "ops@clinic.example",
+    authUrl: "https://portal.example.test"
+  })
+  assert.equal(blank.structuredContent!.statusMessage, "Started with the vault login ops@clinic.example on https://portal.example.test.")
+
+  const fromWorkflow = await tool("build", { workspace_id: WORKSPACE, message: "Go", workflow_id: INVOICE, credential })
+  assert.ok(!fromWorkflow.isError, fromWorkflow.content[0].text)
+  assert.deepEqual(sent("/workflow-builder/agent/session/from-workflow")[0].body, {
+    workflowId: INVOICE,
+    useExampleInputs: true,
+    permissionedUserId: "ops@clinic.example",
+    authUrl: "https://portal.example.test"
+  })
+})
+
+test("build without a vault login says so and names where to find one", async () => {
+  api.requests.length = 0
+  const out = (await tool("build", { workspace_id: WORKSPACE, message: "Go", name: "No login", start_url: "https://portal.example.test" })).structuredContent!
+  assert.deepEqual(sent("/workflow-builder/agent/session")[0].body, { name: "No login", startUrl: "https://portal.example.test" })
+  assert.match(String(out.statusMessage), /^Started without a vault login\. .*vault\.list_summaries/)
+})
+
+test("credential only starts a conversation: continuing one with it sends nothing", async () => {
+  const { id } = conversation([{ phase: "idle", turnId: TURN_A }])
+  api.requests.length = 0
+  const result = await tool("build", {
+    workspace_id: WORKSPACE,
+    conversation_id: id,
+    message: "Go",
+    credential: { permissioned_user_id: "ops@clinic.example", domain: "https://portal.example.test" }
+  })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /credential start a new conversation/)
+  assert.equal(api.requests.length, 0)
 })

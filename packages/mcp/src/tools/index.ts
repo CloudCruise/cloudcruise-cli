@@ -2,15 +2,20 @@ import { McpServer } from "@modelcontextprotocol/server"
 import type { Config } from "../config.js"
 import { registerBuild, type BuildTiming } from "./build.js"
 import { registerCall } from "./call.js"
-import { VERSION } from "./common.js"
+import { VERSION, type ServerProfile } from "./common.js"
 import { registerObserve, type ObserveTiming } from "./observe.js"
 import { registerRun } from "./run.js"
+import { registerRunTools } from "./runs.js"
 import { registerSearch } from "./search.js"
+import { registerVaultTools } from "./vault.js"
 import { registerWhoami } from "./whoami.js"
+import { registerWorkflowTools } from "./workflows.js"
 
 export { VERSION } from "./common.js"
 export type { BuildTiming } from "./build.js"
 export type { ObserveTiming } from "./observe.js"
+
+export type { ServerProfile } from "./common.js"
 
 export interface TestHooks {
   /** How observe paces its reads; only tests change it. */
@@ -31,9 +36,25 @@ Neither you nor the user is notified when a run or builder turn finishes. You on
 - When observe returns a question, follow its next. Fields marked enter_in_dashboard (passwords, MFA codes) are typed by the user in the CloudCruise dashboard, never sent by you: tell the user, then keep observing; done stays false until they do. Other fields need the user's answer: relay the question and end your turn, then answer with build and observe again.`
 
 /** One server per HTTP request: the token is that request's, never shared. */
-export async function createServer(config: Config, token: string, hooks: TestHooks = {}, userAgent?: string): Promise<McpServer> {
+export async function createServer(
+  config: Config,
+  token: string,
+  hooks: TestHooks = {},
+  profile: ServerProfile = "full",
+  userAgent?: string
+): Promise<McpServer> {
   const server = new McpServer({ name: "cloudcruise", version: VERSION }, { instructions: INSTRUCTIONS })
-  const tool = { config, token, userAgent }
+  const tool = { config, token, profile, userAgent }
+  if (profile === "openai") {
+    registerWhoami(server, tool)
+    registerWorkflowTools(server, tool)
+    registerRun(server, tool)
+    registerObserve(server, tool, hooks.observeTiming)
+    registerRunTools(server, tool)
+    registerBuild(server, tool, hooks.buildTiming)
+    registerVaultTools(server, tool)
+    return server
+  }
   await registerSearch(server, tool)
   registerCall(server, tool)
   registerWhoami(server, tool)
