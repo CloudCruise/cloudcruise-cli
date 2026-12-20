@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server"
 import * as z from "zod/v4"
 import { apiFailure, client, errorResult, formatHandle, structured, workspaceIdInput, type ToolContext } from "./common.js"
-import { links } from "./links.js"
+import { links, linksSchema } from "./links.js"
 
 export function registerRun(server: McpServer, tool: ToolContext): void {
   server.registerTool(
@@ -17,6 +17,12 @@ export function registerRun(server: McpServer, tool: ToolContext): void {
           .optional()
           .describe("The workflow's input variables, matching its input schema"),
         workspace_id: workspaceIdInput
+      }),
+      outputSchema: z.object({
+        handle: z.string(),
+        run_id: z.string(),
+        links: linksSchema,
+        next: z.string()
       }),
       annotations: { title: "Run a workflow", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       _meta: { "anthropic/alwaysLoad": true }

@@ -1,3 +1,5 @@
+import * as z from "zod/v4"
+
 /** What a result can link to in the CloudCruise dashboard. */
 export interface LinkTargets {
   conversationId?: string
@@ -24,3 +26,9 @@ export function links(appUrl: string | undefined, to: LinkTargets): Links | unde
   if (to.vault) out.vault = `${appUrl}/vault`
   return Object.keys(out).length ? out : undefined
 }
+
+/** The links field of a tool's outputSchema. */
+export const linksSchema = z
+  .object({ builder: z.string(), workflow: z.string(), run: z.string(), vault: z.string() })
+  .partial()
+  .optional()
