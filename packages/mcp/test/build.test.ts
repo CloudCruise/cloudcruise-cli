@@ -30,7 +30,8 @@ before(async () => {
     PORT: "0",
     CLOUDCRUISE_API_BASE_URL: await listen(api.server),
     CLOUDCRUISE_OAUTH_ISSUER: "https://issuer.example.test/auth/v1",
-    MCP_PUBLIC_URL: "http://localhost:1"
+    MCP_PUBLIC_URL: "http://localhost:1",
+    CLOUDCRUISE_APP_URL: "https://app.example.test"
   })
   mcp = createHttpServer(config, HOOKS)
   mcpUrl = `${await listen(mcp.server)}/mcp`
@@ -268,9 +269,11 @@ test("a secret field is marked for the dashboard, not for responses", async () =
   ])
   const out = (await tool("observe", { handle })).structuredContent!
   assert.deepEqual(out.question, { prompt: "Portal password", fields: [{ name: "password", type: "secret", enter_in_dashboard: true }] })
+  const page = `https://app.example.test/workflows/builder/${handle.split(":").at(-1)}`
+  assert.deepEqual(out.links, { builder: page })
   assert.equal(
     out.next,
-    "Answer with build (conversation_id and responses, or a message), then observe again. Ask the user to enter each field marked enter_in_dashboard in the CloudCruise dashboard; don't send it yourself. Or, when you're done, end the conversation: use call with operation builder.end and arguments { conversationId: this conversation_id }."
+    `Answer with build (conversation_id and responses, or a message), then observe again. Ask the user to enter each field marked enter_in_dashboard on the conversation's dashboard page, ${page}; don't send it yourself. Or, when you're done, end the conversation: use call with operation builder.end and arguments { conversationId: this conversation_id }.`
   )
 })
 
@@ -442,7 +445,12 @@ test("a reply that names no turn returns the handle without after", async () => 
   const { id, handle } = conversation([{ phase: "processing", turnId: TURN_A }])
   api.replyTo(id, "message", { conversationId: id, messageId: "m1", accepted: true })
   const out = (await tool("build", { workspace_id: WORKSPACE, conversation_id: id, message: "Hi" })).structuredContent!
-  assert.deepEqual(out, { handle, conversation_id: id, next: "To follow the turn, call observe with this handle, without after." })
+  assert.deepEqual(out, {
+    handle,
+    conversation_id: id,
+    links: { builder: `https://app.example.test/workflows/builder/${id}` },
+    next: "To follow the turn, call observe with this handle, without after."
+  })
 })
 
 test("an answer typed as a message follows the turn it answers", async () => {
@@ -452,4 +460,32 @@ test("an answer typed as a message follows the turn it answers", async () => {
   assert.equal(built.handle, handle)
   const first = (await tool("observe", { handle })).structuredContent!
   assert.equal(built.after, first.after, "the open turn's id, not the answer's message id")
+})
+
+test("build links the conversation's dashboard page, and the workflow it starts from", async () => {
+  const blank = (await tool("build", { workspace_id: WORKSPACE, message: "Go", name: "Links", start_url: "https://portal.example.test" })).structuredContent!
+  assert.deepEqual(blank.links, { builder: `https://app.example.test/workflows/builder/${STARTED_CONVERSATION}` })
+  const fromWorkflow = (await tool("build", { workspace_id: WORKSPACE, message: "Go", workflow_id: INVOICE })).structuredContent!
+  assert.deepEqual(fromWorkflow.links, {
+    builder: `https://app.example.test/workflows/builder/${STARTED_CONVERSATION}`,
+    workflow: `https://app.example.test/workflows/${INVOICE}`
+  })
+})
+
+test("observe links the saved workflow, and the vault when the builder asks for a login", async () => {
+  const { id, handle } = conversation([
+    {
+      phase: "awaiting-human-input",
+      turnId: TURN_A,
+      workflowId: INVOICE,
+      humanInput: { messageId: "q1", prompt: "Which login?", fields: [{ name: "Portal login", variableName: "PORTAL_LOGIN", type: "auth" }] }
+    }
+  ])
+  const out = (await tool("observe", { handle })).structuredContent!
+  assert.deepEqual(out.links, {
+    builder: `https://app.example.test/workflows/builder/${id}`,
+    workflow: `https://app.example.test/workflows/${INVOICE}`,
+    vault: "https://app.example.test/vault"
+  })
+  assert.match(String(out.next), /If no vault login matches the site, the user can add one at https:\/\/app\.example\.test\/vault\./)
 })

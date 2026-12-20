@@ -2,6 +2,7 @@ import { ApiError, type StrataClient } from "@cloudcruise/strata"
 import type { CallToolResult, McpServer, ServerContext } from "@modelcontextprotocol/server"
 import * as z from "zod/v4"
 import { apiFailure, client, errorResult, formatHandle, structured, workspaceIdInput, type ToolContext } from "./common.js"
+import { links } from "./links.js"
 import { END, GONE, STOP, builderPath, formatTurnCursor, isGone, successorOf, turnCursor, type TurnState } from "./turn.js"
 
 /** How often build reports progress while the builder browser starts; tests pass a shorter one. */
@@ -33,7 +34,7 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
     "build",
     {
       title: "Build a workflow",
-      description: `Send a message to the CloudCruise workflow builder agent, starting a new builder conversation or continuing one, or answer its question. The builder works in a live browser and edits the workflow. Returns the conversation_id and a handle; to follow the turn, use observe, which returns the workflow_id once the builder has saved the workflow. ${STOP} ${END}`,
+      description: `Send a message to the CloudCruise workflow builder agent, starting a new builder conversation or continuing one, or answer its question. The builder works in a live browser and edits the workflow. Returns the conversation_id, a handle and links.builder, the conversation's page in the CloudCruise dashboard, where the user can watch the builder and enter secrets; to follow the turn, use observe, which returns the workflow_id once the builder has saved the workflow. ${STOP} ${END}`,
       inputSchema: input,
       annotations: { title: "Build a workflow", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       _meta: { "anthropic/alwaysLoad": true }
@@ -62,14 +63,14 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
             sent = await send(api, id, args.message!)
           } catch (err) {
             // A new conversation exists now: hand back its handle so a retry doesn't start another.
-            if (!args.conversation_id) return keptHandle(handle(id), "The conversation started, but the message failed", id, err)
+            if (!args.conversation_id) return keptHandle(handle(id), "The conversation started, but the message failed", id, err, tool.config.appUrl)
             // As the CLI's send does: a cleared conversation's message belongs to the one it continues as.
             const successor = successorOf(err)
             if (!successor) throw err
             try {
               sent = await send(api, successor, args.message!)
             } catch (err) {
-              return keptHandle(handle(successor), "The conversation was cleared and continues as a new one, but the message failed", successor, err)
+              return keptHandle(handle(successor), "The conversation was cleared and continues as a new one, but the message failed", successor, err, tool.config.appUrl)
             }
             id = successor
             cleared = true
@@ -79,6 +80,7 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
         const out: Record<string, unknown> = { handle: handle(id), conversation_id: id }
         // A new conversation's workflow isn't saved yet, so its id can't run; one started from a workflow can.
         if (args.workflow_id) out.workflow_id = args.workflow_id
+        out.links = links(tool.config.appUrl, { conversationId: id, workflowId: args.workflow_id })
         if (turnId) {
           out.after = formatTurnCursor(turnCursor({ phase: "processing", turnId }))
           out.next = "To follow the turn, call observe with this handle and after."
@@ -244,9 +246,14 @@ function keyByField(
 }
 
 // The conversation exists but the message didn't reach it: an error that still carries the handle.
-function keptHandle(handle: string, what: string, id: string, err: unknown): CallToolResult {
+function keptHandle(handle: string, what: string, id: string, err: unknown, appUrl: string | undefined): CallToolResult {
   const reason = failure(err).content.map((c) => (c.type === "text" ? c.text : "")).join(" ")
-  const out = { handle, conversation_id: id, next: `Send the message again with build and conversation_id ${id}.` }
+  const out = {
+    handle,
+    conversation_id: id,
+    links: links(appUrl, { conversationId: id }),
+    next: `Send the message again with build and conversation_id ${id}.`
+  }
   return {
     isError: true,
     content: [{ type: "text", text: `${what}: ${reason} ${out.next} ${JSON.stringify(out)}` }],

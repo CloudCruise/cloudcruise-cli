@@ -23,6 +23,7 @@ One file per tool in `src/tools/`; `common.ts` holds what more than one tool use
 - `run`: starts a workflow run (`POST /run`) with its inputs in the given workspace and returns a handle, `v1:run:<workspace_id>:<session_id>`, fixed for the run's life.
 - `observe`: follows a run by its handle. Without `after` it returns the run's state at once; with the `after` cursor from its last result it reads `GET /run/{id}` (backing off 1, 2, 5, then every 10 s) until the run changes or the wait ends, then says what changed. A rise in `session_retries` counts as a change, so a requeue between calls is never missed. The run is done once `finalized_at` is set. The wait cap depends on the client: 50 s for Claude Code, 200 s for Claude, 45 s for others. The server keeps no state, so any instance answers any call.
 - `build`: sends a message to the CloudCruise builder agent, starting a builder conversation or continuing one, or answers the builder's question. The builder works in a live browser and edits the workflow. Returns the conversation id and a handle that `observe` follows; `observe` returns the workflow id once the builder has saved the workflow.
+- `run`, `build` and `observe` return `links`: dashboard URLs for the ids they name (`builder` for a conversation, `workflow`, `run` as `/runs?sessionId=`, and `vault` when the builder asks for a login). A secret field's `next` names the builder page, where the user enters it.
 - `run` and `observe` carry `_meta["anthropic/alwaysLoad"]`, so Claude Code doesn't defer them behind tool search.
 
 ## Configuration
@@ -33,8 +34,9 @@ One file per tool in `src/tools/`; `common.ts` holds what more than one tool use
 | `CLOUDCRUISE_API_BASE_URL` | e.g. `https://api.cloudcruise.com` |
 | `CLOUDCRUISE_OAUTH_ISSUER` | Supabase Auth issuer, e.g. `https://<project>.supabase.co/auth/v1` |
 | `MCP_PUBLIC_URL` | Public origin, e.g. `https://mcp.example.com`. Requests to `/mcp` must carry this host. |
+| `CLOUDCRUISE_APP_URL` | Optional dashboard origin that results link to, e.g. `http://localhost:3000`. Without it, the server derives it from the API host (`api.<domain>` → `app.<domain>`, `<env>-api.<domain>` → `<env>.<domain>`); for any other host, results carry no links. |
 
-All three URLs are required, with no trailing slash. The server exits at startup if one is missing.
+The first three URLs are required, with no trailing slash. The server exits at startup if one is missing.
 
 ## Run locally
 
