@@ -489,3 +489,47 @@ test("observe links the saved workflow, and the vault when the builder asks for 
   })
   assert.match(String(out.next), /If no vault login matches the site, the user can add one at https:\/\/app\.example\.test\/vault\./)
 })
+
+test("build starts with the vault login it is given, on either start", async () => {
+  const credential = { permissioned_user_id: "ops@clinic.example", domain: "https://portal.example.test" }
+  api.requests.length = 0
+  const blank = await tool("build", { workspace_id: WORKSPACE, message: "Go", name: "Login", start_url: "https://portal.example.test/login", credential })
+  assert.ok(!blank.isError, blank.content[0].text)
+  assert.deepEqual(sent("/workflow-builder/agent/session")[0].body, {
+    name: "Login",
+    startUrl: "https://portal.example.test/login",
+    permissionedUserId: "ops@clinic.example",
+    authUrl: "https://portal.example.test"
+  })
+  assert.equal(blank.structuredContent!.statusMessage, "Started with the vault login ops@clinic.example on https://portal.example.test.")
+
+  const fromWorkflow = await tool("build", { workspace_id: WORKSPACE, message: "Go", workflow_id: INVOICE, credential })
+  assert.ok(!fromWorkflow.isError, fromWorkflow.content[0].text)
+  assert.deepEqual(sent("/workflow-builder/agent/session/from-workflow")[0].body, {
+    workflowId: INVOICE,
+    useExampleInputs: true,
+    permissionedUserId: "ops@clinic.example",
+    authUrl: "https://portal.example.test"
+  })
+})
+
+test("build without a vault login says so and names where to find one", async () => {
+  api.requests.length = 0
+  const out = (await tool("build", { workspace_id: WORKSPACE, message: "Go", name: "No login", start_url: "https://portal.example.test" })).structuredContent!
+  assert.deepEqual(sent("/workflow-builder/agent/session")[0].body, { name: "No login", startUrl: "https://portal.example.test" })
+  assert.match(String(out.statusMessage), /^Started without a vault login\. .*vault\.list_summaries/)
+})
+
+test("credential only starts a conversation: continuing one with it sends nothing", async () => {
+  const { id } = conversation([{ phase: "idle", turnId: TURN_A }])
+  api.requests.length = 0
+  const result = await tool("build", {
+    workspace_id: WORKSPACE,
+    conversation_id: id,
+    message: "Go",
+    credential: { permissioned_user_id: "ops@clinic.example", domain: "https://portal.example.test" }
+  })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /credential start a new conversation/)
+  assert.equal(api.requests.length, 0)
+})
