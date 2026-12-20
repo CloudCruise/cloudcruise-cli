@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import { loadConfig, type Config } from "../dist/config.js"
 import { createHttpServer, type McpHttpServer } from "../dist/http.js"
-import { createFakeApi, WORKSPACE, type FakeApi } from "./fake-api.ts"
+import { createFakeApi, STARTED_CONVERSATION, WORKSPACE, type FakeApi } from "./fake-api.ts"
 
 const INVOICE_WORKFLOW = "6f1d2c3a-0b4e-4c5d-9e8f-1a2b3c4d5e6f"
 
@@ -312,4 +312,56 @@ test("/openai/mcp tools ask to reconnect on expired tokens and surface API 404 e
   assert.equal(missing.isError, true)
   assert.match(missing.content[0].text, /404.*Run not found/)
   assert.doesNotMatch(missing.content[0].text, /Reconnect/)
+})
+
+// OpenAI's directory review rejects an app that points the model at generic discovery or
+// execution tools. /openai/mcp shares build, run and observe with /mcp, so any text those
+// tools hand the model there (descriptions, input hints, server instructions, next and
+// statusMessage) must name only the 10 direct tools, never search, call_read, call_write or
+// an API operation id such as vault.list_summaries or builder.end.
+const GENERIC_TOOL_REFERENCE =
+  /\bcall_(?:read|write)\b|\bcall with\b|\buse call\b|\b(?:use|call) search\b|\bsearch tool\b|\b(?:vault|builder|workflows|workspaces|runs|run)\.[a-z_]+\b/
+
+function assertNoGenericToolReference(where: string, value: unknown): void {
+  const text = typeof value === "string" ? value : JSON.stringify(value)
+  const hit = GENERIC_TOOL_REFERENCE.exec(text ?? "")
+  assert.equal(hit, null, `${where} mentions ${hit?.[0]}: ${text}`)
+}
+
+test("nothing /openai/mcp shows the model names search, call_read, call_write or an API operation id", async () => {
+  const client = await connect()
+  try {
+    assertNoGenericToolReference("server instructions", client.getInstructions() ?? "")
+    const { tools } = await client.listTools()
+    for (const t of tools) assertNoGenericToolReference(`tool ${t.name}`, { description: t.description, inputSchema: t.inputSchema })
+
+    const started = (await client.callTool({
+      name: "build",
+      arguments: { workspace_id: WORKSPACE, name: "Guard", start_url: "https://portal.example.test/login", message: "Sign in" }
+    })) as ToolResult
+    assert.ok(!started.isError, JSON.stringify(started))
+    assertNoGenericToolReference("build start result", started.structuredContent)
+
+    api.scriptTurn(STARTED_CONVERSATION, [
+      {
+        phase: "awaiting-human-input",
+        turnId: "m-new",
+        humanInput: {
+          messageId: "q-guard",
+          prompt: "Sign in",
+          fields: [
+            { name: "Portal login", variableName: "PORTAL_LOGIN", type: "auth" },
+            { name: "MFA code", type: "secret" }
+          ]
+        }
+      }
+    ])
+    const question = (await client.callTool({ name: "observe", arguments: { handle: started.structuredContent!.handle } })) as ToolResult
+    assertNoGenericToolReference("observe on a login and secret question", question.structuredContent)
+
+    const run = (await client.callTool({ name: "run", arguments: { workspace_id: WORKSPACE, workflow_id: INVOICE_WORKFLOW } })) as ToolResult
+    assertNoGenericToolReference("run result", run.structuredContent)
+  } finally {
+    await client.close()
+  }
 })

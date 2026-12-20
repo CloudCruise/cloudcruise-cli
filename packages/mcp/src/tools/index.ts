@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server"
 import type { Config } from "../config.js"
 import { registerBuild, type BuildTiming } from "./build.js"
 import { registerCall } from "./call.js"
-import { VERSION } from "./common.js"
+import { VERSION, type ServerProfile } from "./common.js"
 import { registerObserve, type ObserveTiming } from "./observe.js"
 import { registerRun } from "./run.js"
 import { registerRunTools } from "./runs.js"
@@ -15,7 +15,7 @@ export { VERSION } from "./common.js"
 export type { BuildTiming } from "./build.js"
 export type { ObserveTiming } from "./observe.js"
 
-export type ServerProfile = "full" | "openai"
+export type { ServerProfile } from "./common.js"
 
 export interface TestHooks {
   /** How observe paces its reads; only tests change it. */
@@ -32,7 +32,7 @@ export async function createServer(
   profile: ServerProfile = "full"
 ): Promise<McpServer> {
   const server = new McpServer({ name: "cloudcruise", version: VERSION })
-  const tool = { config, token }
+  const tool = { config, token, profile }
   if (profile === "openai") {
     registerWhoami(server, tool)
     registerWorkflowTools(server, tool)

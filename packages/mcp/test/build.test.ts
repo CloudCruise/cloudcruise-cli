@@ -30,7 +30,8 @@ before(async () => {
     PORT: "0",
     CLOUDCRUISE_API_BASE_URL: await listen(api.server),
     CLOUDCRUISE_OAUTH_ISSUER: "https://issuer.example.test/auth/v1",
-    MCP_PUBLIC_URL: "http://localhost:1"
+    MCP_PUBLIC_URL: "http://localhost:1",
+    CLOUDCRUISE_APP_URL: "https://app.example.test"
   })
   mcp = createHttpServer(config, HOOKS)
   mcpUrl = `${await listen(mcp.server)}/mcp`
@@ -257,7 +258,7 @@ test("a second question in the same turn is seen", async () => {
     { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q2", prompt: "Which plan now?", fields } }
   ])
   const first = (await tool("observe", { handle })).structuredContent!
-  assert.deepEqual(first.question, { prompt: "Which plan?", fields })
+  assert.deepEqual(first.question, { prompt: "Which plan?", fields: fields.map((f) => ({ ...f, answer_key: f.name })) })
   assert.ok(!JSON.stringify(first).includes("q1"), "question id stays with the server")
   const second = (await tool("observe", { handle, after: first.after })).structuredContent!
   assert.equal(second.statusMessage, "The builder asked another question.")
@@ -273,9 +274,11 @@ test("a secret field is marked for the dashboard, not for responses", async () =
   ])
   const out = (await tool("observe", { handle })).structuredContent!
   assert.deepEqual(out.question, { prompt: "Portal password", fields: [{ name: "password", type: "secret", enter_in_dashboard: true }] })
+  const page = `https://app.example.test/workflows/builder/${handle.split(":").at(-1)}`
+  assert.deepEqual(out.links, { builder: page })
   assert.equal(
     out.next,
-    "Answer with build (conversation_id and responses, or a message), then observe again. Ask the user to enter each field marked enter_in_dashboard in the CloudCruise dashboard; don't send it yourself. Or, when you're done, end the conversation: call build with action end and this conversation_id."
+    `Answer with build (conversation_id and responses, or a message), then observe again. Ask the user to enter each field marked enter_in_dashboard on the conversation's dashboard page, ${page}; don't send it yourself. Or, when you're done, end the conversation: call build with action end and this conversation_id.`
   )
 })
 
@@ -301,6 +304,75 @@ test("build answers the pending question by its message id", async () => {
   // The answered turn keeps its id: build's after is what observe reads next.
   const next = (await tool("observe", { handle: result.structuredContent!.handle as string })).structuredContent!
   assert.equal(result.structuredContent!.after, next.after)
+})
+
+// Agents keyed login answers by the variableName observe shows beside the name. The builder
+// reads only the name, so the answer was accepted and silently never bound (PE-3106). build
+// refuses it before sending and names the key to use, so the agent resends correctly.
+test("build refuses an answer keyed by a field's variableName and names the field's answer_key", async () => {
+  const login = { name: "Portal login", variableName: "PORTAL", type: "auth" }
+  const { id } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q8", fields: [login] } }
+  ])
+  api.requests.length = 0
+  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { PORTAL: {} } })
+  assert.ok(result.isError)
+  assert.match(result.content[0].text as string, /"PORTAL" is the variableName of "Portal login".*answer_key: "Portal login"/)
+  assert.equal(sent(`/workflow-builder/agent/${id}/respond`).length, 0)
+})
+
+// A key that names no field would be stored and never read, and the turn would resume as answered.
+test("build refuses an answer whose key names no field, without a request", async () => {
+  const { id } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q9", fields: [{ name: "Portal login", type: "auth" }] } }
+  ])
+  api.requests.length = 0
+  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { USER: {} } })
+  assert.ok(result.isError)
+  assert.match(result.content[0].text as string, /"USER" names no field.*"Portal login"/)
+  assert.equal(sent(`/workflow-builder/agent/${id}/respond`).length, 0)
+})
+
+// observe tells the agent which key to answer under, so it doesn't guess between name and variableName.
+test("observe gives each answerable field its answer_key", async () => {
+  const { id } = conversation([
+    {
+      phase: "awaiting-human-input",
+      turnId: TURN_A,
+      humanInput: { messageId: "q1", fields: [{ name: "Portal login", variableName: "PORTAL", type: "auth" }] }
+    }
+  ])
+  const out = (await tool("observe", { handle: `v1:turn:${WORKSPACE}:${id}` })).structuredContent!
+  const question = out.question as { fields: Record<string, unknown>[] }
+  assert.equal(question.fields[0].answer_key, "Portal login")
+})
+
+// A partial answer must never read as a full one: build echoes each answer beside its field
+// and names every field left out, as the builder itself is told.
+test("build echoes each answer beside its field and names the fields left unanswered", async () => {
+  const fields = [
+    { name: "Plan", type: "select" },
+    { name: "Member ID", type: "text" }
+  ]
+  const { id } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q3", fields } },
+    { phase: "processing", turnId: TURN_A }
+  ])
+  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { Plan: "Pro" } })
+  assert.ok(!result.isError, result.content[0].text)
+  assert.deepEqual(result.structuredContent!.answers, [{ field: "Plan", answer: "Pro" }])
+  assert.deepEqual(result.structuredContent!.unanswered, ["Member ID"])
+  assert.match(result.structuredContent!.statusMessage as string, /No answer for "Member ID"/)
+})
+
+test("build reports nothing unanswered when every field is answered", async () => {
+  const { id } = conversation([
+    { phase: "awaiting-human-input", turnId: TURN_A, humanInput: { messageId: "q4", fields: [{ name: "Plan", type: "select" }] } },
+    { phase: "processing", turnId: TURN_A }
+  ])
+  const result = await tool("build", { workspace_id: WORKSPACE, conversation_id: id, responses: { Plan: "Basic" } })
+  assert.deepEqual(result.structuredContent!.unanswered, [])
+  assert.equal(result.structuredContent!.statusMessage, undefined)
 })
 
 test("build with responses when no question is pending sends nothing", async () => {
@@ -406,7 +478,12 @@ test("a reply that names no turn returns the handle without after", async () => 
   const { id, handle } = conversation([{ phase: "processing", turnId: TURN_A }])
   api.replyTo(id, "message", { conversationId: id, messageId: "m1", accepted: true })
   const out = (await tool("build", { workspace_id: WORKSPACE, conversation_id: id, message: "Hi" })).structuredContent!
-  assert.deepEqual(out, { handle, conversation_id: id, next: "To follow the turn, call observe with this handle, without after." })
+  assert.deepEqual(out, {
+    handle,
+    conversation_id: id,
+    links: { builder: `https://app.example.test/workflows/builder/${id}` },
+    next: "To follow the turn, call observe with this handle, without after."
+  })
 })
 
 test("an answer typed as a message follows the turn it answers", async () => {
@@ -416,4 +493,76 @@ test("an answer typed as a message follows the turn it answers", async () => {
   assert.equal(built.handle, handle)
   const first = (await tool("observe", { handle })).structuredContent!
   assert.equal(built.after, first.after, "the open turn's id, not the answer's message id")
+})
+
+test("build links the conversation's dashboard page, and the workflow it starts from", async () => {
+  const blank = (await tool("build", { workspace_id: WORKSPACE, message: "Go", name: "Links", start_url: "https://portal.example.test" })).structuredContent!
+  assert.deepEqual(blank.links, { builder: `https://app.example.test/workflows/builder/${STARTED_CONVERSATION}` })
+  const fromWorkflow = (await tool("build", { workspace_id: WORKSPACE, message: "Go", workflow_id: INVOICE })).structuredContent!
+  assert.deepEqual(fromWorkflow.links, {
+    builder: `https://app.example.test/workflows/builder/${STARTED_CONVERSATION}`,
+    workflow: `https://app.example.test/workflows/${INVOICE}`
+  })
+})
+
+test("observe links the saved workflow, and the vault when the builder asks for a login", async () => {
+  const { id, handle } = conversation([
+    {
+      phase: "awaiting-human-input",
+      turnId: TURN_A,
+      workflowId: INVOICE,
+      humanInput: { messageId: "q1", prompt: "Which login?", fields: [{ name: "Portal login", variableName: "PORTAL_LOGIN", type: "auth" }] }
+    }
+  ])
+  const out = (await tool("observe", { handle })).structuredContent!
+  assert.deepEqual(out.links, {
+    builder: `https://app.example.test/workflows/builder/${id}`,
+    workflow: `https://app.example.test/workflows/${INVOICE}`,
+    vault: "https://app.example.test/vault"
+  })
+  assert.match(String(out.next), /If no vault login matches the site, the user can add one at https:\/\/app\.example\.test\/vault\./)
+})
+
+test("build starts with the vault login it is given, on either start", async () => {
+  const credential = { permissioned_user_id: "ops@clinic.example", domain: "https://portal.example.test" }
+  api.requests.length = 0
+  const blank = await tool("build", { workspace_id: WORKSPACE, message: "Go", name: "Login", start_url: "https://portal.example.test/login", credential })
+  assert.ok(!blank.isError, blank.content[0].text)
+  assert.deepEqual(sent("/workflow-builder/agent/session")[0].body, {
+    name: "Login",
+    startUrl: "https://portal.example.test/login",
+    permissionedUserId: "ops@clinic.example",
+    authUrl: "https://portal.example.test"
+  })
+  assert.equal(blank.structuredContent!.statusMessage, "Started with the vault login ops@clinic.example on https://portal.example.test.")
+
+  const fromWorkflow = await tool("build", { workspace_id: WORKSPACE, message: "Go", workflow_id: INVOICE, credential })
+  assert.ok(!fromWorkflow.isError, fromWorkflow.content[0].text)
+  assert.deepEqual(sent("/workflow-builder/agent/session/from-workflow")[0].body, {
+    workflowId: INVOICE,
+    useExampleInputs: true,
+    permissionedUserId: "ops@clinic.example",
+    authUrl: "https://portal.example.test"
+  })
+})
+
+test("build without a vault login says so and names where to find one", async () => {
+  api.requests.length = 0
+  const out = (await tool("build", { workspace_id: WORKSPACE, message: "Go", name: "No login", start_url: "https://portal.example.test" })).structuredContent!
+  assert.deepEqual(sent("/workflow-builder/agent/session")[0].body, { name: "No login", startUrl: "https://portal.example.test" })
+  assert.match(String(out.statusMessage), /^Started without a vault login\. .*vault\.list_summaries/)
+})
+
+test("credential only starts a conversation: continuing one with it sends nothing", async () => {
+  const { id } = conversation([{ phase: "idle", turnId: TURN_A }])
+  api.requests.length = 0
+  const result = await tool("build", {
+    workspace_id: WORKSPACE,
+    conversation_id: id,
+    message: "Go",
+    credential: { permissioned_user_id: "ops@clinic.example", domain: "https://portal.example.test" }
+  })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /credential start a new conversation/)
+  assert.equal(api.requests.length, 0)
 })

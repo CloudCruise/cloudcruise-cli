@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server"
 import * as z from "zod/v4"
 import { apiFailure, client, errorResult, formatHandle, structured, workspaceIdInput, type ToolContext } from "./common.js"
+import { links, linksSchema } from "./links.js"
 
 export function registerRun(server: McpServer, tool: ToolContext): void {
   server.registerTool(
@@ -8,7 +9,7 @@ export function registerRun(server: McpServer, tool: ToolContext): void {
     {
       title: "Run a workflow",
       description:
-        "Start a run of a CloudCruise workflow with its input variables. Returns at once with the run_id and a handle; the run continues on its own. To follow it, use observe.",
+        "Start a run of a CloudCruise workflow with its input variables. Returns at once with the run_id, a handle and links to the run and workflow in the CloudCruise dashboard; the run continues on its own. To follow it, use observe.",
       inputSchema: z.object({
         workflow_id: z.guid().describe("The workflow to run"),
         inputs: z
@@ -20,6 +21,7 @@ export function registerRun(server: McpServer, tool: ToolContext): void {
       outputSchema: z.object({
         handle: z.string(),
         run_id: z.string(),
+        links: linksSchema,
         next: z.string()
       }),
       annotations: { title: "Run a workflow", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
@@ -37,6 +39,7 @@ export function registerRun(server: McpServer, tool: ToolContext): void {
         const out = {
           handle: formatHandle({ kind: "run", workspaceId: workspace_id, id: session_id }),
           run_id: session_id,
+          links: links(tool.config.appUrl, { runId: session_id, workflowId: workflow_id }),
           next: "The run continues on its own. To follow it, call observe with this handle."
         }
         return structured(out)

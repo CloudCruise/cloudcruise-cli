@@ -29,7 +29,11 @@ export const workspaceIdInput = z.guid().describe("The workspace to act in.")
 export interface ToolContext {
   config: Config
   token: string
+  /** Which endpoint serves the tool; the OpenAI directory endpoint has no search or call tools. */
+  profile?: ServerProfile
 }
+
+export type ServerProfile = "full" | "openai"
 
 export function client({ config, token }: ToolContext, ctx?: ServerContext, workspaceId?: string): StrataClient {
   return new StrataClient({
