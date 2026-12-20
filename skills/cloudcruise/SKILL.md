@@ -93,6 +93,8 @@ cloudcruise workflows update <workflow_id> --stdin --version-note "..."         
 cloudcruise workflows update <workflow_id> --file w.json --force                 # Overwrite even if a newer version exists
 cloudcruise workflows update <workflow_id> --file w.json --release-version 3.0.0 # Save as release 3.0.0 instead of the automatic bump
 cloudcruise workflows validate-input <workflow_id> --file payload.json           # Validate a run input payload against the saved input schema
+cloudcruise workflows export <workflow_id>                                       # Export workflow as a portable bundle (includes error_codes)
+cloudcruise workflows import --file bundle.json                                  # Import a bundle, creating a new workflow (--stdin also accepted)
 cloudcruise workflows delete <workflow_id> [<workflow_id>...]                     # Permanently delete workflows (no confirmation)
 ```
 
@@ -131,6 +133,8 @@ cloudcruise workflows update <workflow_id> --file rollback.json --force --versio
 ```
 
 **Login workflow edit pattern:** For existing login workflows, make the first three nodes `START (logged-in destination URL)` → `IF (already logged in?)` → false branch login recovery. On the false branch, set `clear_cookies_on_false: true`, then add a `NAVIGATE` node to the login page before the credential-entry steps.
+
+**export / import:** `workflows export <id>` outputs a portable workflow bundle (including `error_codes`, without workspace-bound read-only IDs); `workflows import --file bundle.json` (or `--stdin`) always creates a new workflow in the target workspace and reuses matching error codes. Use them to copy workflows across environments or clone a workflow into a new ID (for building and converting `type: "api"` workflows, see the `cloudcruise-workflow-dsl` skill).
 
 **Download capture pattern:** In manual workflow edits, add a `FILE_DOWNLOAD` node immediately after any `CLICK` that triggers a download. The builder adds this automatically; direct workflow edits do not.
 
