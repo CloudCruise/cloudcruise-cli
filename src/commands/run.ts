@@ -629,9 +629,11 @@ async function waitForRun(
             decision: outcome.decision,
             ...(dashboardUrl ? { dashboard_url: dashboardUrl } : {}),
             ...(liveView ? { live_view: liveView } : {}),
-            hint: decisionId
-              ? `Answer with \`cloudcruise run answer-decision ${sessionId} --decision-id ${decisionId} ...\`, then run \`cloudcruise run wait ${sessionId}\` again.`
-              : `Answer with \`cloudcruise run answer-decision ${sessionId} --decision-id <decision_id> ...\`, then run \`cloudcruise run wait ${sessionId}\` again.`
+            hint: outcome.decision.approval
+              ? `This asks to approve a proposed recovery. Accept with \`cloudcruise run answer-decision ${sessionId} --decision-id ${decisionId ?? "<decision_id>"} --approve\` or reject with \`--directive fail\`, then run \`cloudcruise run wait ${sessionId}\` again.`
+              : decisionId
+                ? `Answer with \`cloudcruise run answer-decision ${sessionId} --decision-id ${decisionId} ...\`, then run \`cloudcruise run wait ${sessionId}\` again.`
+                : `Answer with \`cloudcruise run answer-decision ${sessionId} --decision-id <decision_id> ...\`, then run \`cloudcruise run wait ${sessionId}\` again.`
           })
           process.exitCode = outcome.exitCode
           return
@@ -808,7 +810,8 @@ Branch on the exit code:
   0   execution.success              stdout = final run JSON (data, file_urls, ...)
   1   execution.failed / stopped     stdout = final run JSON (errors, screenshot_urls, ...)
   7   pending Decision Required      stdout = { session_id, waiting_for: "decision", decision, hint }
-                                     Answer with 'cloudcruise run answer-decision', then re-run 'run wait'
+                                     Answer with 'cloudcruise run answer-decision' (--approve or --directive fail
+                                     when decision.approval is set), then re-run 'run wait'
   9   timed out still running        stdout = { session_id, status, attempt, timed_out: true, hint }
                                      Re-run 'cloudcruise run wait <session_id>' to keep waiting
   15  execution.paused               stdout = { session_id, status, paused, hint }

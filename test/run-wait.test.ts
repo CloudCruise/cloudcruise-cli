@@ -401,6 +401,36 @@ test("run wait exits 7 (AWAITING_HUMAN_INPUT) with the pending decision and answ
   }
 })
 
+test("run wait on a pending approval question hints --approve and --directive fail, because those are the only answers that approve or reject the proposed recovery", async () => {
+  const decision = {
+    decision_id: "dec_77",
+    question: "Click the Submit claim button and resume the run?",
+    fields: [],
+    free_text: true,
+    approval: { action: "accept", source: "agent" }
+  }
+  const { baseUrl, server } = await startServer((req) => {
+    if (req.url === "/run/sess_appr") {
+      return { body: { session_id: "sess_appr", status: "execution.start", finalized_at: null, session_retries: 0 } }
+    }
+    if (req.url === "/run/sess_appr/decision/pending") {
+      return { body: { decision, answered_decision_id: null } }
+    }
+    return { status: 404, body: {} }
+  })
+
+  try {
+    const result = await runCli(["run", "wait", "sess_appr", "--base-url", baseUrl])
+    assert.equal(result.code, ExitCode.AWAITING_HUMAN_INPUT)
+    const out = JSON.parse(result.stdout)
+    assert.deepEqual(out.decision, decision)
+    assert.match(out.hint, /cloudcruise run answer-decision sess_appr --decision-id dec_77 --approve/)
+    assert.match(out.hint, /--directive fail/)
+  } finally {
+    server.close()
+  }
+})
+
 test("run wait ignores a 404 from /decision/pending (older backend) and still resolves when the run finishes", async () => {
   let runGets = 0
   const { baseUrl, server } = await startServer((req) => {
