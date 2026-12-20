@@ -49,6 +49,10 @@ const inputFor = (tool: ToolContext) => z.object({
 
 type Input = z.infer<ReturnType<typeof inputFor>>
 
+// The builder keeps working after build returns, and nothing wakes the agent when it stops.
+const FOLLOW = "The builder is working, and no one is notified when it finishes. Call observe now"
+const UNTIL_DONE = ", and keep calling it until done is true before you reply."
+
 export function registerBuild(server: McpServer, tool: ToolContext, timing: BuildTiming = BUILD_TIMING): void {
   server.registerTool(
     "build",
@@ -118,9 +122,9 @@ export function registerBuild(server: McpServer, tool: ToolContext, timing: Buil
         out.links = links(tool.config.appUrl, { conversationId: id, workflowId: args.workflow_id })
         if (turnId) {
           out.after = formatTurnCursor(turnCursor({ phase: "processing", turnId }))
-          out.next = "To follow the turn, call observe with this handle and after."
+          out.next = `${FOLLOW} with this handle and after${UNTIL_DONE}`
         } else {
-          out.next = "To follow the turn, call observe with this handle, without after."
+          out.next = `${FOLLOW} with this handle, without after${UNTIL_DONE}`
         }
         if (!args.conversation_id) {
           out.statusMessage = args.credential

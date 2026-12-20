@@ -365,3 +365,16 @@ test("nothing /openai/mcp shows the model names search, call_read, call_write or
     await client.close()
   }
 })
+
+// ChatGPT agents also end their turn mid-build, so the directory endpoint gets the same
+// keep-observing instructions as /mcp; the guard test above keeps them free of call tools.
+test("/openai/mcp tells the agent to observe until done, in the same turn", async () => {
+  const client = await connect()
+  try {
+    const instructions = client.getInstructions() ?? ""
+    assert.match(instructions, /Neither you nor the user is notified when a run or builder turn finishes/)
+    assert.match(instructions, /until done is true/)
+  } finally {
+    await client.close()
+  }
+})

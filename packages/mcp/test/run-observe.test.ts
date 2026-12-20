@@ -319,7 +319,49 @@ test("reads back off 1, 2, 5, then every 10 s", () => {
 
 test("the wait cap follows the client", () => {
   assert.equal(waitCapMs("claude-code"), 50_000)
+  assert.equal(waitCapMs("claude-code/2.1.0 (cli)"), 50_000)
   assert.equal(waitCapMs("claude-ai"), 200_000)
+  assert.equal(waitCapMs("Anthropic/ClaudeAI"), 200_000)
+  assert.equal(waitCapMs("Claude-User"), 200_000)
   assert.equal(waitCapMs("openai-mcp"), 45_000)
   assert.equal(waitCapMs(undefined), 45_000)
+})
+
+// Claude's connectors speak the 2025 protocol: clientInfo comes in initialize only, so a
+// tool call names its client by User-Agent. A per-request clientInfo still wins.
+for (const { era, mode, expected } of [
+  { era: "2025-11-25", mode: "legacy" as const, expected: "Claude-User" },
+  { era: "2026-07-28", mode: { pin: "2026-07-28" }, expected: "test-client" }
+]) {
+  test(`[${era}] the wait cap reads the client's name, else its User-Agent`, async () => {
+    const seen: (string | undefined)[] = []
+    const own = createHttpServer(config, {
+      observeTiming: { delaysMs: [20], capMs: (c: string | undefined) => (seen.push(c), 0) }
+    })
+    const url = `${await listen(own.server)}/mcp`
+    const { handle } = scripted([{ status: "execution.start" }])
+    const client = new Client({ name: "test-client", version: "1.0.0" }, { versionNegotiation: { mode } })
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(url), {
+          requestInit: { headers: { Authorization: "Bearer good", "User-Agent": "Claude-User" } }
+        })
+      )
+      await client.callTool({ name: "observe", arguments: { handle } })
+      assert.deepEqual(seen, [expected])
+    } finally {
+      await client.close()
+      await stopMcp(own)
+    }
+  })
+}
+
+test("an unfinished run tells the agent to keep observing in this turn", async () => {
+  const { handle } = scripted([{ status: "execution.start" }])
+  const out = (await tool("observe", { handle })).structuredContent!
+  assert.equal(out.done, false)
+  assert.equal(
+    out.next,
+    "Not finished, and neither you nor the user is notified when it finishes. Call observe again now with the same handle and this after, and keep going until done is true; don't end your turn or say you'll check back."
+  )
 })

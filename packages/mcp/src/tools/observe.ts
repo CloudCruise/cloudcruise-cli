@@ -4,7 +4,7 @@ import * as z from "zod/v4"
 import {
   apiFailure,
   client,
-  clientName,
+  clientHint,
   errorResult,
   parseHandle,
   structured,
@@ -24,6 +24,7 @@ import {
   readTurn,
   successorOf,
   turnCursor,
+  waitsOnDashboard,
   type Phase,
   type TurnCursor,
   type TurnState
@@ -33,7 +34,7 @@ import {
 export interface ObserveTiming {
   /** Gaps between reads while waiting; the last one repeats. */
   delaysMs: number[]
-  /** The longest a client lets a call run silent, by its clientInfo name. */
+  /** The longest a client lets a call run silent, by its clientInfo name or User-Agent. */
   capMs: (client: string | undefined) => number
 }
 
@@ -42,7 +43,8 @@ export const OBSERVE_TIMING: ObserveTiming = { delaysMs: [1000, 2000, 5000, 10_0
 // Each client gives up on a silent call at its own limit. Claude Code fails an HTTP
 // call with no response byte for 60 s; Claude.ai documents 240 s per tool call.
 // Everyone else, ChatGPT and clients without a name included, gets 45 s, under the
-// TS SDK's 60 s. The Claude.ai pattern is a guess until its clientInfo name is seen live.
+// TS SDK's 60 s. Claude.ai and Claude Desktop connectors send clientInfo `claude-ai` or
+// `Anthropic` in initialize only, so a tool call names them by User-Agent, `Claude-User`.
 export function waitCapMs(client: string | undefined): number {
   const name = client?.toLowerCase() ?? ""
   if (name.includes("claude-code")) return 50_000
@@ -74,7 +76,7 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
     {
       title: "Follow a run or builder turn",
       description:
-        `Follow a run started with run, or a builder turn started with build. Without after, returns the current state at once. With after (pass the after value from the last result), waits until something changes, then returns what changed. If nothing changes before the wait ends, or the call is cut off, call observe again with the same handle and after. A run's result carries its run_id; a builder turn's carries the conversation_id, and the workflow_id once the builder has saved the workflow. links holds their pages in the CloudCruise dashboard, to hand the user. ${STOP} ${END}`,
+        `Follow a run started with run, or a builder turn started with build. Without after, returns the current state at once. With after (pass the after value from the last result), waits until something changes, then returns what changed. Keep calling with the same handle and the latest after until done is true, before you reply: nothing notifies you or the user when it finishes. done stays false while the builder waits on a secret the user types in the dashboard. A run's result carries its run_id; a builder turn's carries the conversation_id, and the workflow_id once the builder has saved the workflow. links holds their pages in the CloudCruise dashboard, to hand the user. ${STOP} ${END}`,
       inputSchema: z.object({
         handle: z.string().describe("The handle run or build returned"),
         after: z.string().optional().describe("The after value from the last result"),
@@ -122,7 +124,7 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
     async ({ handle, after, timeout_seconds }, ctx) => {
       const ref = parseHandle(handle)
       if (!ref) return errorResult("Invalid handle. Pass the handle exactly as run or build returned it.")
-      const cap = timing.capMs(clientName(ctx))
+      const cap = timing.capMs(clientHint(tool, ctx))
       const waitMs = timeout_seconds === undefined ? cap : Math.min(timeout_seconds * 1000, cap)
       const api = client(tool, ctx, ref.workspaceId)
       const wait = { waitMs, delaysMs: timing.delaysMs, signal: ctx.mcpReq.signal }
@@ -166,7 +168,7 @@ async function observeRun(
       out.errors = (run.errors ?? []).map((e) => ({ message: e.message ?? null, code: e.error_code ?? null }))
     }
   } else {
-    out.next = "Call observe again with the same handle and this after value."
+    out.next = KEEP_OBSERVING
   }
   return structured(out)
 }
@@ -194,6 +196,9 @@ async function observeTurn(
     done: state.phase !== "processing",
     after: formatTurnCursor(now)
   }
+  // Only the user's dashboard entry moves a question of secrets alone, and observe waits for it.
+  const dashboardOnly = waitsOnDashboard(state)
+  if (dashboardOnly) out.done = false
   // Left out when the API doesn't send it: before the builder saves, or from an API that predates the field.
   if (typeof state.workflowId === "string" && state.workflowId) out.workflow_id = state.workflowId
   const fields = state.phase === "awaiting-human-input" ? (state.humanInput?.fields ?? []) : []
@@ -222,25 +227,31 @@ async function observeTurn(
     }
   }
   let next = NEXT[state.phase] ?? NEXT.idle
-  if (secret) {
-    const where = to?.builder ? `on the conversation's dashboard page, ${to.builder}` : "in the CloudCruise dashboard"
-    next = `${next} Ask the user to enter each field marked enter_in_dashboard ${where}; don't send it yourself.`
-  }
+  const where = to?.builder ? `on the conversation's dashboard page, ${to.builder}` : "in the CloudCruise dashboard"
+  if (dashboardOnly) next = dashboardOnlyNext(where)
+  else if (secret) next = `Ask the user to enter each field marked enter_in_dashboard ${where}; don't send it yourself. ${next}`
   if (login && to?.vault) {
     next = `${next} If no vault login matches the site, the user can add one at ${to.vault}.`
   }
-  out.next = state.phase === "processing" || state.phase === "ended" ? next : `${next} ${ENDING}`
+  out.next = state.phase === "processing" || state.phase === "ended" || dashboardOnly ? next : `${next} ${ENDING}`
   return structured(out)
 }
 
 const ENDING =
   "Or, when you're done, end the conversation: call build with action end and this conversation_id."
 
+/** What every unfinished result says: the agent's turn is the only thing watching. */
+const KEEP_OBSERVING =
+  "Not finished, and neither you nor the user is notified when it finishes. Call observe again now with the same handle and this after, and keep going until done is true; don't end your turn or say you'll check back."
+
+const dashboardOnlyNext = (where: string) =>
+  `The builder waits on a secret the user types ${where}; don't send it yourself. Tell the user to enter each field marked enter_in_dashboard there, then call observe again now with the same handle and this after: it returns once they have, and the builder carries on. Don't end your turn.`
+
 // A phase this server doesn't know gets idle's hint, which holds for any stopped turn.
 const NEXT: Record<Phase, string> = {
-  processing:
-    "Call observe again with the same handle and this after value. To stop the turn, call build with action interrupt and this conversation_id.",
-  "awaiting-human-input": "Answer with build (conversation_id and responses, or a message), then observe again.",
+  processing: `${KEEP_OBSERVING} To stop the turn, call build with action interrupt and this conversation_id.`,
+  "awaiting-human-input":
+    "The builder needs the user's answer: relay its question to the user and end your turn. When they reply, answer with build (conversation_id and responses, or a message), then observe again.",
   completed: "Send the next message with build.",
   "agent-errored": "Send the next message with build.",
   idle: "Send the next message with build.",
