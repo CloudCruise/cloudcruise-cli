@@ -45,10 +45,10 @@
               "expected_behavior": "The assistant calls whoami with no arguments and answers with the account's email and the workspaces whoami returned, including Test Workspace. It names no workspace whoami did not return."
             },
             {
-              "description": "Find and call an API operation. Setup: signed in as the reviewer account, a member of Test Workspace, which holds the workflow \"Demo: first book title\" (no inputs; opens books.toscrape.com and returns the first book's title; read-only). Checks the search-then-call pattern and that workspace_id is the id whoami returned.",
+              "description": "Find and call an API operation. Setup: signed in as the reviewer account, a member of Test Workspace, which holds the workflow \"Demo: first book title\" (no inputs; opens books.toscrape.com and returns the first book's title; read-only). Checks the search-then-call_read pattern and that workspace_id is the id whoami returned.",
               "prompt": "List the workflows in Test Workspace.",
-              "tools_triggered": "whoami, search, call",
-              "expected_behavior": "The assistant gets the Test Workspace id from whoami, calls search with a query like \"list workflows\", then calls call with operation workflows.list and that workspace_id. The answer lists the workflows call returned, including \"Demo: first book title\", and no others."
+              "tools_triggered": "whoami, search, call_read",
+              "expected_behavior": "The assistant gets the Test Workspace id from whoami, calls search with a query like \"list workflows\", then calls call_read with operation workflows.list and that workspace_id. The answer lists the workflows call_read returned, including \"Demo: first book title\", and no others."
             },
             {
               "description": "Run a workflow and report its result. Setup: signed in as the reviewer account, a member of Test Workspace, which holds the workflow \"Demo: first book title\" (no inputs; opens books.toscrape.com and returns the first book's title; read-only). Checks that the assistant starts the run and follows it to a final status before answering.",
@@ -59,8 +59,8 @@
             {
               "description": "Read a finished run's details. Setup: signed in as the reviewer account, a member of Test Workspace, which holds the workflow \"Demo: first book title\" (no inputs; opens books.toscrape.com and returns the first book's title; read-only). Run case 3 first in the same conversation. Checks that the assistant reads the run's record rather than repeating the earlier answer.",
               "prompt": "Show me the details of that run: its status, how long it took, and its screen recording.",
-              "tools_triggered": "search, call",
-              "expected_behavior": "The assistant calls call with operation runs.get and the run's session id from case 3. It reports the status, the duration from cumulative_duration (a few seconds), and the screen recording link from video_urls, all as runs.get returned them."
+              "tools_triggered": "search, call_read",
+              "expected_behavior": "The assistant calls call_read with operation runs.get and the run's session id from case 3. It reports the status, the duration from cumulative_duration (a few seconds), and the screen recording link from video_urls, all as runs.get returned them."
             },
             {
               "description": "Build a new workflow with the builder agent. Setup: signed in as the reviewer account, a member of Test Workspace, which holds the workflow \"Demo: first book title\" (no inputs; opens books.toscrape.com and returns the first book's title; read-only). Checks that the assistant starts a builder conversation with a name and start URL, follows the turn, and reports the saved workflow.",
@@ -71,7 +71,7 @@
           ],
           "negative": [
             {
-              "description": "Writing browser automation code is outside the plugin. The assistant may answer from general knowledge but must not call build, run or call, and must not say it created anything in CloudCruise.",
+              "description": "Writing browser automation code is outside the plugin. The assistant may answer from general knowledge but must not call build, run or call_write, and must not say it created anything in CloudCruise.",
               "prompt": "Write me a Playwright script in Python that logs into a website and downloads a PDF."
             },
             {
@@ -88,7 +88,7 @@
       },
       "publication": {
         "countries": [],
-        "release_notes": "Adds the CloudCruise MCP server. The plugin connects to your CloudCruise account over OAuth and provides six tools: whoami, search and call for the CloudCruise API, run and observe to start a workflow run and follow it, and build to work with the CloudCruise builder agent."
+        "release_notes": "Adds the CloudCruise MCP server. The plugin connects to your CloudCruise account over OAuth and provides seven tools: whoami, search, call_read and call_write for the CloudCruise API, run and observe to start a workflow run and follow it, and build to work with the CloudCruise builder agent."
       }
     }
   }

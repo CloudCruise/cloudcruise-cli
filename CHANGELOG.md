@@ -4,12 +4,15 @@
 
 ### Added
 
+- MCP `build` takes `action`: `send` (the default), `interrupt` to stop the running turn, or `end` to close the conversation and its browser. Interrupt and end never act on a cleared conversation's successor; they name it and change nothing. `build` and `observe` now point at these actions instead of `call` with `builder.interrupt` or `builder.end`, which plugin directory scanners flagged as operations the tool runs without exposing them.
+- Strata `call` takes `writeOnly`, which refuses a read-only operation without sending it (`CallError` kind `read_only`).
 - `run wait <session_id>` waits for a run to finish, pause, or ask for a recovery decision, polling `GET /run/{session_id}` (and `GET /run/{session_id}/decision/pending` while active) with 1, 2, 5, then 10s backoff (override with `--poll-seconds`, cap with `--timeout-seconds`, default 90s). Progress transitions go to stderr and stdout is always one JSON object. Exit codes encode the outcome: `0` (`execution.success`), `1` (`execution.failed` / `execution.stopped`), `7` (pending Decision Required, with the decision payload and `run answer-decision` hint), `9` (timed out still running), and `15` (`execution.paused`, enriched from `GET /runs/paused` including `resumes_at` for run-window holds). `--live-view` mints a single-use DCV live-view link once the browser starts.
 - `run start <workflow_id> --wait` starts a run and waits using the same exit-code contract as `run wait` (accepting `--timeout-seconds`, `--poll-seconds`, and `--live-view`).
 - MCP `search` results carry `needs_workspace_id`. Strata reads it from the operation's `x-strata-scope` (`workspace` or `user`) as `Operation.scope`; a missing or unknown scope reads as `workspace`. `call` from a bearer client with no workspace throws `CallError` kind `workspace_required` for a workspace operation.
 
 ### Changed
 
+- MCP `call` is now two tools: `call_read` (read-only, not destructive) runs only operations whose `readOnlyHint` is true, and `call_write` (destructive) runs only the rest. Each refuses the other's operations without sending them. `search` results name the tool in `tool`. The Anthropic connector review rejects one tool that both reads and writes.
 - `cloudcruise login` no longer runs its own MFA step-up. MFA users enter their code on the CloudCruise sign-in page, which gets the login an `aal2` token. Login no longer calls GoTrue's `/factors` routes or `GET /user`. If the token has not passed MFA and the API answers `MFA_REQUIRED`, login stops with a message that says so and saves nothing. Needs an API that answers `MFA_REQUIRED`; against an older one an MFA user's login saves a token that can't reach workspace data.
 - `--mfa-code` is deprecated and ignored; passing it prints a notice. It will be removed in a future major version.
 
