@@ -985,7 +985,7 @@ Examples:
       )
       .option("--text <text>", "Free-text instruction for the agent")
       .option("--directive <directive>", "requeue, add_error_code or fail")
-      .option("--approve", "Approve the recovery the agent proposed; only for a decision that carries approval")
+      .option("--approve", "Accept the proposed recovery on a Recovery Approval card (a decision that carries approval)")
   ).addHelpText("after", `
 Send at least one of --value, --text, --directive or --approve. When the decision carries approval, --approve accepts the proposed recovery and --directive fail rejects it. The decision id, the field ids and the option ids come from cloudcruise run decision <session_id> or the agent.decision_requested webhook.
 The first accepted answer from the API, Slack or the dashboard resolves the decision; once it is answered, expired or cancelled the API returns 404.
