@@ -630,7 +630,7 @@ async function waitForRun(
             ...(dashboardUrl ? { dashboard_url: dashboardUrl } : {}),
             ...(liveView ? { live_view: liveView } : {}),
             hint: outcome.decision.approval
-              ? `This asks to approve a proposed recovery. Accept with \`cloudcruise run answer-decision ${sessionId} --decision-id ${decisionId ?? "<decision_id>"} --approve\` or reject with \`--directive fail\`, then run \`cloudcruise run wait ${sessionId}\` again.`
+              ? `This is a Recovery Approval card. Accept with \`cloudcruise run answer-decision ${sessionId} --decision-id ${decisionId ?? "<decision_id>"} --approve\` or reject with \`--directive fail\`, then run \`cloudcruise run wait ${sessionId}\` again.`
               : decisionId
                 ? `Answer with \`cloudcruise run answer-decision ${sessionId} --decision-id ${decisionId} ...\`, then run \`cloudcruise run wait ${sessionId}\` again.`
                 : `Answer with \`cloudcruise run answer-decision ${sessionId} --decision-id <decision_id> ...\`, then run \`cloudcruise run wait ${sessionId}\` again.`
@@ -955,7 +955,7 @@ Examples:
       .command("decision <session_id>")
       .description("Show the decision the recovery agent is waiting on for a run (Decision Required)")
   ).addHelpText("after", `
-Prints the pending decision in the shape of the agent.decision_requested webhook: decision_id, answer_by, question, context, fields with their ids and options, free_text, respond_url and, for an approval question, approval (action, source, evidence).
+Prints the pending decision in the shape of the agent.decision_requested webhook: decision_id, answer_by, question, context, fields with their ids and options, free_text, respond_url and, for an Recovery Approval card, approval (action, source, evidence).
 When nothing is pending, decision is null; answered_decision_id is set if a decision on this run was already answered.
 When a remembered, approved answer is applied automatically, no question is asked, so decision stays null; the webhook sends agent.decision_applied instead.
 

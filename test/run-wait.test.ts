@@ -401,7 +401,7 @@ test("run wait exits 7 (AWAITING_HUMAN_INPUT) with the pending decision and answ
   }
 })
 
-test("run wait on a pending approval question hints --approve and --directive fail, because those are the only answers that approve or reject the proposed recovery", async () => {
+test("run wait on a pending Recovery Approval card hints --approve and --directive fail, because those are the only answers that approve or reject the proposed recovery", async () => {
   const decision = {
     decision_id: "dec_77",
     question: "Click the Submit claim button and resume the run?",
