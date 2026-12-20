@@ -75,7 +75,7 @@ export function buildPendingDecisionPath(sessionId: string): string {
 
 export function buildDecisionAnswerBody(
   decisionId: string,
-  opts: { value?: string[]; text?: string; directive?: string }
+  opts: { value?: string[]; text?: string; directive?: string; approve?: boolean }
 ): Record<string, unknown> {
   if (decisionId.trim() === "") {
     throw new UsageError("--decision-id must not be empty")
@@ -103,8 +103,14 @@ export function buildDecisionAnswerBody(
     body.text = opts.text
   }
   if (opts.directive !== undefined) body.directive = opts.directive
-  if (!("values" in body) && !("text" in body) && !("directive" in body)) {
-    throw new UsageError("Provide at least one of --value, --text or --directive")
+  if (opts.approve) {
+    if (opts.directive !== undefined) {
+      throw new UsageError("--approve cannot be combined with --directive; to reject an approval use --directive fail alone")
+    }
+    body.approval = "accepted"
+  }
+  if (!("values" in body) && !("text" in body) && !("directive" in body) && !("approval" in body)) {
+    throw new UsageError("Provide at least one of --value, --text, --directive or --approve")
   }
   return body
 }
@@ -946,7 +952,7 @@ Examples:
       .command("decision <session_id>")
       .description("Show the decision the recovery agent is waiting on for a run (Decision Required)")
   ).addHelpText("after", `
-Prints the pending decision in the shape of the agent.decision_requested webhook: decision_id, answer_by, question, context, fields with their ids and options, free_text and respond_url.
+Prints the pending decision in the shape of the agent.decision_requested webhook: decision_id, answer_by, question, context, fields with their ids and options, free_text, respond_url and, for an approval question, approval (action, source, evidence).
 When nothing is pending, decision is null; answered_decision_id is set if a decision on this run was already answered.
 When a remembered, approved answer is applied automatically, no question is asked, so decision stays null; the webhook sends agent.decision_applied instead.
 
@@ -976,14 +982,16 @@ Examples:
       )
       .option("--text <text>", "Free-text instruction for the agent")
       .option("--directive <directive>", "requeue, add_error_code or fail")
+      .option("--approve", "Approve the recovery the agent proposed; only for a decision that carries approval")
   ).addHelpText("after", `
-Send at least one of --value, --text or --directive. The decision id, the field ids and the option ids come from cloudcruise run decision <session_id> or the agent.decision_requested webhook.
+Send at least one of --value, --text, --directive or --approve. When the decision carries approval, --approve accepts the proposed recovery and --directive fail rejects it. The decision id, the field ids and the option ids come from cloudcruise run decision <session_id> or the agent.decision_requested webhook.
 The first accepted answer from the API, Slack or the dashboard resolves the decision; once it is answered, expired or cancelled the API returns 404.
 
 Examples:
   $ cloudcruise run answer-decision sess_abc123 --decision-id dec_1 --value choice=keep
   $ cloudcruise run answer-decision sess_abc123 --decision-id dec_1 --text "Use the most recent record"
   $ cloudcruise run answer-decision sess_abc123 --decision-id dec_1 --directive requeue
+  $ cloudcruise run answer-decision sess_abc123 --decision-id dec_1 --approve
 `).action(
     async (
       sessionId: string,
@@ -992,6 +1000,7 @@ Examples:
         value?: string[]
         text?: string
         directive?: string
+        approve?: boolean
       } & AuthOptions
     ) => {
       try {
