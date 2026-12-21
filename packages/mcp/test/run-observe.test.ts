@@ -506,3 +506,30 @@ test("INSTRUCTIONS let a paused run end the turn", async () => {
   assert.match(INSTRUCTIONS, /A paused run \(status execution\.paused\) waits on a person/)
   assert.doesNotMatch(INSTRUCTIONS, /Never end your turn while done is false/)
 })
+
+test("observe with after on a run that stays paused waits, then still says why and ends the turn", async () => {
+  const { id, handle } = scripted([{ status: "execution.paused", workflow_id: INVOICE }])
+  api.paused = pausedList({
+    credentials: { [CRED_KEY]: { paused_at: PAUSED_AT, reason: "Locked account", source: "error_code" } },
+    heldCredentials: { [CRED_KEY]: [id] }
+  })
+  try {
+    const first = (await tool("observe", { handle })).structuredContent!
+    assert.equal(first.after, "r0.paused")
+    const second = (await tool("observe", { handle, after: first.after })).structuredContent!
+    assert.match(String(second.statusMessage), /No change since your last call; still paused\. It is held because vault credential/)
+    assert.deepEqual((second.holds as { kind: string }[]).map((h) => h.kind), ["credential"])
+    assert.match(String(second.next), /end your turn/)
+  } finally {
+    api.paused = pausedList({})
+  }
+})
+
+test("a run that leaves paused after an unpause goes back to keep observing", async () => {
+  const { handle } = scripted([{ status: "execution.paused", workflow_id: INVOICE }, { status: "execution.start" }])
+  const first = (await tool("observe", { handle })).structuredContent!
+  const second = (await tool("observe", { handle, after: first.after })).structuredContent!
+  assert.match(String(second.statusMessage), /Was paused, now start/)
+  assert.equal(second.holds, undefined)
+  assert.match(String(second.next), /keep going until done is true/)
+})

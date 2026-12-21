@@ -292,7 +292,8 @@ function pausedNext(holds: Hold[], profile: ServerProfile, workspaceId: string, 
   const end = "then end your turn. If the user asks you to resume it, do so, then call observe again with the same handle and this after."
   if (profile === "openai") {
     const where = runLink ? ` in the CloudCruise dashboard, ${runLink}` : " in the CloudCruise dashboard"
-    return `${tell} and that they can resume it${where}; ${end}`
+    const window = holds.some((hold) => hold.kind === "run_window") ? " or wait for its run window to open" : ""
+    return `${tell} and that they can resume it${where}${window}; ${end}`
   }
   const unpause = (resource: string, id: string | undefined) =>
     `call_write with operation runs.unpause, workspace_id ${workspaceId} and arguments { body: { pause_resource: "${resource}", resource_ids: ["${id}"] } }`
