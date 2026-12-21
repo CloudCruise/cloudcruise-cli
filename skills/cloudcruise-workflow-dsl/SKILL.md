@@ -1,11 +1,11 @@
 ---
 name: cloudcruise-workflow-dsl
-description: CloudCruise workflow DSL reference — node types and parameters, STATIC vs LLM_VISION execution, edge structure, variables and JSONata, run_if guards, XPath rules, data-model schema extensions, and error codes. Read before writing, editing, or debugging any CloudCruise workflow node.
+description: CloudCruise workflow DSL reference — node types and parameters, API workflows (type "api"), STATIC vs LLM_VISION execution, edge structure, variables and JSONata, run_if guards, XPath rules, data-model schema extensions, and error codes. Read before writing, editing, or debugging any CloudCruise workflow node.
 ---
 
 # CloudCruise Workflow DSL Reference
 
-A workflow is a directed graph of nodes (actions) connected by edges. The browser agent executes nodes sequentially, following edges, to automate a business process.
+A workflow is a directed graph of nodes (actions) connected by edges. Workflows run as `browser` (default, in Chrome), `api` (HTTP-only without a browser), or `desktop` (Windows desktop image).
 
 ## Workflow Structure
 
@@ -15,6 +15,7 @@ A workflow is a directed graph of nodes (actions) connected by edges. The browse
   "version_id": "uuid (read-only)",
   "version": "2.1.0",
   "branch_id": "uuid",
+  "type": "browser",
   "name": "My Workflow",
   "description": "Optional description",
   "nodes": [ ... ],
@@ -36,7 +37,7 @@ Leave them in the body you read; a save ignores them, except that `id`, `workflo
 
 **Required:** `nodes`, `edges`, `name`, `input_schema`, `output_schema`, `max_retries`
 
-**Optional:** `description`, `version_note`, `extract_network_urls`, `popup_xpaths`, `vault_schema`, `enable_popup_handling`, `enable_action_timing_recovery`, `enable_xpath_recovery`, `enable_error_code_generation`, `enable_service_unavailable_recovery`, `enable_incorrect_form_input_recovery`, `enable_password_update_recovery`, `enable_tfa_setup_recovery`, `enable_node_description_enrichment`, `allow_requeue`, `deny_requeue_past_dry_run_marker`, `enable_decision_required_recovery` (default false; true lets the recovery agent ask a person on this workflow), `decision_timeout_seconds` (30-600; seconds a human has to answer a decision-required card; a value above 600 is stored as unset), `decision_operating_hours` (`{timezone, windows:[{days:[0-6], start:"HH:MM", end:"HH:MM"}]}`; outside these hours a decision fails instead of asking), `decision_mention_slack_ids` (Slack user or group ids to mention; a workspace-level value takes precedence), `proxy_setting`, `proxy_value`, `enable_network_listener`, `manual_captcha_solve`
+**Optional:** `type` (`"browser"` default, `"desktop"`, or `"api"`), `description`, `version_note`, `extract_network_urls`, `popup_xpaths`, `vault_schema`, `enable_popup_handling`, `enable_action_timing_recovery`, `enable_xpath_recovery`, `enable_error_code_generation`, `enable_service_unavailable_recovery`, `enable_incorrect_form_input_recovery`, `enable_password_update_recovery`, `enable_tfa_setup_recovery`, `enable_node_description_enrichment`, `allow_requeue`, `deny_requeue_past_dry_run_marker`, `enable_decision_required_recovery` (default false; true lets the recovery agent ask a person on this workflow), `decision_timeout_seconds` (30-600; seconds a human has to answer a decision-required card; a value above 600 is stored as unset), `decision_operating_hours` (`{timezone, windows:[{days:[0-6], start:"HH:MM", end:"HH:MM"}]}`; outside these hours a decision fails instead of asking), `decision_mention_slack_ids` (Slack user or group ids to mention; a workspace-level value takes precedence), `proxy_setting`, `proxy_value`, `enable_network_listener`, `manual_captcha_solve`
 
 `max_retries` is the recovery budget, not a retry count: the number of error-recovery attempts (healing, popup/login recovery, requeue) a run may use. `0` means no recovery will happen: nothing is healed or recovered, the run is not requeued, and the first failure ends it. Use `0` only when the user explicitly wants no AI touching execution; otherwise leave it at 1 or more.
 
@@ -55,6 +56,21 @@ Run video is always recorded and cannot be disabled, and input actions always us
 ### `popup_xpaths`
 
 An array of XPath selectors that identify dismissible popups (cookie banners, survey modals, chat widgets, etc.). When `enable_popup_handling` is `true`, interaction nodes check for elements matching these XPaths before they act and click them to dismiss.
+
+### API Workflows (`type: "api"`)
+
+A workflow with `"type": "api"` runs HTTP requests directly without a browser, reusing the vault entry's saved session (cookies, `local_storage`, `session_storage`) and writing updated cookies back on success (skipped on `AUTH-EXPIRED`).
+
+**Creating & converting:** The Builder Agent does not create `type: "api"` workflows directly. Build and verify the `API_FLOW` nodes in a `browser` workflow first (with a separate browser login workflow bound on the vault domain/entry), then convert either in place (`workflows get` → edit → `workflows update`) or as a new workflow alongside a live browser workflow (`workflows export` → edit → `workflows import`):
+
+1. Set `"type": "api"` and `"enable_decision_required_recovery": false`.
+2. Set `START.parameters.url` to `""` (and `START.parameters.auth_expired_when` if expired sessions return something other than HTTP `401`).
+3. Remove browser-only nodes (e.g. inline login fallback). On any session-check `BOOL_CONDITION`, remove `clear_cookies_on_false`, set `error_on_false_message` to a workspace error-code ID so a rejected session fails instead of succeeding silently, and wire `false` → `END`.
+4. When importing a bundle, keep every referenced error-code ID in `bundle.error_codes`.
+
+**Validation (`400 API_WORKFLOW_INVALID`):** allowed actions are `START`, `API_FLOW`, `TRANSFORM`, `BOOL_CONDITION` (`execution: "STATIC"` only, no `<<xpath:...>>`), `LOOP`, `DELAY`, `END` (no browser nodes or `COMPONENT_CALL`); `START.parameters.url` must be `""`; `API_FLOW` steps require `replay_target: {}` (no `iframe`), cannot use `$domProperty(...)` or `workflow_input` file sources (use `signed_url` or `prior_step`), and may use `$idempotencyKey()` only in step `url`, `query`, `headers`, or `body`.
+
+**Session expiry (`AUTH-EXPIRED`):** Every non-file `API_FLOW` response is checked against `START.parameters.auth_expired_when` **before** `expected_status` (default: HTTP `401`, or a redirect/unfollowed `3xx` onto a credential domain when `response_type: "json"` receives non-JSON). On `AUTH-EXPIRED`, a bound login workflow runs automatically while the run waits in `execution.requeued` (`execution.waiting_for_login`).
 
 ## Variables
 
@@ -254,9 +270,10 @@ Entry point. Every workflow has exactly one.
 }
 ```
 
-| Parameter | Type   | Required | Description  |
-| --------- | ------ | -------- | ------------ |
-| `url`     | string | Yes      | Starting URL |
+| Parameter           | Type   | Required | Description                                                                                                                                                                                                    |
+| ------------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`               | string | Yes      | Starting URL. Must be `""` in a `type: "api"` workflow                                                                                                                                                         |
+| `auth_expired_when` | object | No       | `type: "api"` only. Optional `{ status_codes?, except_body_contains?, redirect_to_login?, login_hosts? }` overriding default `AUTH-EXPIRED` detection (`status_codes`: default `[401]`; `login_hosts`: hostnames without scheme/port/path, default credential domains; explicit `login_hosts` treat any redirect there as expired regardless of `response_type`) |
 
 ### END
 
@@ -884,7 +901,7 @@ Codes are automatically entered and submitted (Enter pressed). No subsequent Cli
 
 ### FILE_DOWNLOAD
 
-Capture a file. By default, the node waits for a download triggered by a previous Click node — it only captures, it doesn't click. This includes a PDF the click opens in the browser's PDF viewer. With `trigger_print`, the node instead saves the current page as PDF; no Click needed (see When to print below).
+Capture a file. By default, the node waits for a download triggered by a previous Click node — it only captures, it doesn't click. This includes a PDF the click opens in the browser's PDF viewer. With `trigger_print`, the node instead saves the current page as PDF; no Click needed. With `expect_print_dialog`, it saves the PDF from the print dialog the preceding Click opens. Set at most one of the two (see When to print below).
 
 ```json
 {
@@ -902,17 +919,19 @@ Capture a file. By default, the node waits for a download triggered by a previou
 | ----------------------------- | ------- | -------- | -------------------------------------------------------------------------------------------- |
 | `metadata`                    | object  | Yes      | Metadata attached to the download for identification (`{}` if none)                          |
 | `trigger_print`               | boolean | No       | Save the current page as PDF instead of waiting for a download. Default: unset               |
+| `expect_print_dialog`         | boolean | No       | Save the PDF from the print dialog the preceding Click opens. Default: unset                 |
 | `continue_on_failed_download` | boolean | No       | Continue if download times out                                                               |
 | `timeout_seconds`             | number  | No       | Max seconds to wait. Default: 60 (range 5-300)                                               |
 | `run_if`                      | object  | No       | Run this node only if the condition matches; otherwise skip it and continue on the `to` edge |
 
 #### When to print
 
-Leave `trigger_print` unset unless the page itself is the document to capture.
+Each print option starts one print. Set `trigger_print` or `expect_print_dialog`, never both: with both, the node prints twice, and saving it fails validation.
 
-- **Print** when the page is the artifact: a result or confirmation page kept as evidence (eligibility, claim status, submission confirmation), or an HTML report with no file export.
-- **Don't print** when a click delivers a file, including a PDF opened in the browser's PDF viewer. Printing would capture the current page instead of the file.
-- **Site "Print" button** that opens the browser's print dialog: don't click it. `trigger_print` opens the dialog itself. A "Print" button that opens a print-friendly view or delivers a file is a normal Click.
+- **The page is the document** → `trigger_print`, no Click. A result or confirmation page kept as evidence (eligibility, claim status, submission confirmation), or an HTML report with no file export. If the page has a Print button that prints this same page, don't click it: `trigger_print` opens the dialog itself.
+- **A site Print button prints something other than the page** → Click the button, then FILE_DOWNLOAD with `expect_print_dialog`. Typical: a note or report shown in an iframe or modal viewer, a popup window the button opens and prints, or a hidden print frame. `trigger_print` would print the top page, which is then blank or the wrong content. The Click must be the step right before the FILE_DOWNLOAD.
+- **A click delivers a file**, including a PDF opened in the browser's PDF viewer → Click, then FILE_DOWNLOAD with neither option. Printing would capture the current page instead of the file.
+- **A "Print" button that opens a print-friendly view** without the print dialog is a normal Click. If that view is the document, use `trigger_print` on it.
 
 ### FILE_UPLOAD
 
@@ -1007,7 +1026,7 @@ Path syntax: `$` (root), `$.field` (direct), `$.parent.child` (nested), `$[0]` (
 
 ### API_FLOW
 
-Replay a chain of HTTP (XHR/fetch) requests as one atomic node — not a UI interaction. Runs in the browser's live session, so cookies attach natively. With `credentials: "omit"`, the requests run cookie-free through a server-side relay instead. Edges: `to`.
+Replay a chain of HTTP (XHR/fetch) requests as one atomic node — not a UI interaction. In a browser workflow, runs in the browser's live session so cookies attach natively; in a `type: "api"` workflow, runs browserless using the vault entry's saved cookie jar and persisted storage. With `credentials: "omit"`, the requests run cookie-free instead. Edges: `to`.
 
 ```json
 {
@@ -1066,11 +1085,13 @@ Replay a chain of HTTP (XHR/fetch) requests as one atomic node — not a UI inte
 | ----------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `steps`           | array  | Yes      | `ApiRequestStep[]` (see below). Max 20. Steps run in array order — put a step after every step it references                                                                                                                                                                                                       |
 | `target_step_id`  | string | Yes      | The step whose result is published to the workflow context                                                                                                                                                                                                                                                         |
-| `credentials`     | string | No       | `include` (default; browser cookies attach natively — never thread cookies yourself), `same-origin`, or `omit` (cookie-free server-side relay)                                                                                                                                                                     |
-| `redirect_policy` | string | No       | `follow` (default) or `manual` (capture a redirect's `Location` instead of following it, e.g. an OAuth `code`). Per-step override allowed                                                                                                                                                                          |
-| `ordering`        | array  | No       | `{ from_step_id, to_step_id, reason }[]`. Only for a step that must run first with no value flowing between them (e.g. a `Set-Cookie` side effect). Array order must already satisfy it                                                                                                                            |
-| `field_json_map`  | string | No       | JSONata over `{ steps, target }`, not `context`; see below. Top-level keys deep-merge into `context` (`top_story_title` → `context.top_story_title`, visible to `output_schema`). Keys under `runtime` stay out of the run result; nest there only values that later nodes read and the result should not include. |
-| `run_if`          | object | No       | Run this node only if the condition matches; otherwise skip it and continue on the `to` edge                                                                                                                                                                                                                       |
+| `credentials`         | string  | No       | `include` (default; cookies attach from browser session or vault cookie jar — never thread session cookies yourself), `same-origin`, or `omit` (cookie-free)                                                                                                                                                            |
+| `redirect_policy`     | string  | No       | `follow` (default) or `manual` (capture a redirect's `Location` instead of following it, e.g. an OAuth `code`). Per-step override allowed                                                                                                                                                                               |
+| `max_concurrency`     | number  | No       | Max steps run concurrently when independent, `1` (default, sequential) to `6`                                                                                                                                                                                                                                           |
+| `ordering`            | array   | No       | `{ from_step_id, to_step_id, reason }[]`. Only for a step that must run first with no value flowing between them (e.g. a `Set-Cookie` side effect). Array order must already satisfy it                                                                                                                                 |
+| `field_json_map`      | string  | No       | JSONata over `{ steps, target }`, not `context`; see below. Top-level keys deep-merge into `context` (`top_story_title` → `context.top_story_title`, visible to `output_schema`). Keys under `runtime` stay out of the run result; nest there only values that later nodes read and the result should not include. |
+| `end_here_on_dry_run` | boolean | No       | In dry runs (`--dry-run`), end the workflow before this node runs. Also marks the write boundary for `deny_requeue_past_dry_run_marker`                                                                                                                                                                                 |
+| `run_if`              | object  | No       | Run this node only if the condition matches; otherwise skip it and continue on the `to` edge                                                                                                                                                                                                                            |
 
 **`field_json_map` scope and merging.** The expression sees `steps.<id>.*` for every step and `target`, the target step's result (the same object as `steps.<target_step_id>`). `context` is not in scope: `context.*` evaluates to nothing, without an error, so build context-derived fields in a TRANSFORM after the node. When the node runs again in the same run (e.g. inside a LOOP), a top-level array replaces its previous value, but an array nested in an object, including under `runtime`, is appended to it, and a `null` leaves the previous value in place. To start fresh each time, `DELETE` that path in a TRANSFORM before the node.
 
@@ -1084,6 +1105,7 @@ Replay a chain of HTTP (XHR/fetch) requests as one atomic node — not a UI inte
 | `url`                   | string | Yes      | Full URL; may contain `{{ }}` refs                                                                                                                                                      |
 | `replay_target`         | object | Yes      | Always set; `{}` (top frame) for almost everything. `{ "frame": { "kind": "iframe", "url_pattern": "...", "ancestry_origins": [...] } }` only for a request fired from inside an iframe |
 | `kind`                  | string | No       | `http` (default)                                                                                                                                                                        |
+| `mode`                  | string | No       | `cors` (default) or `navigate` (api workflows only; bodyless `GET` with no custom `headers`). Sends top-level navigation headers and `SameSite=Lax` cookies, e.g. for silent OAuth/B2C redirects |
 | `query`                 | object | No       | `{ name: value }`; value may be a literal, a `{{ }}` ref, or a string array (repeats the param). Max 40                                                                                 |
 | `headers`               | object | No       | Same shape as `query`. Max 40. Never hand-write `Authorization`/`Cookie`; they come from the browser or a `{{ steps.* }}` ref                                                           |
 | `body`                  | object | No       | See below. Omit for no body                                                                                                                                                             |
@@ -1096,7 +1118,7 @@ Replay a chain of HTTP (XHR/fetch) requests as one atomic node — not a UI inte
 
 Other per-step fields (`mutation_severity`, `is_auth_refresh`, `response_type`, `retry`, `timeout_ms`, `max_response_bytes`) have method-derived defaults. Leave them out unless needed. A per-step `redirect_policy` overrides the node's. `retry` is not allowed on `POST`/`PATCH`; `retry.max_attempts` ≤ 5.
 
-**Saving the response as a file.** `save_response_as_file` stores the target step's response as a run file. Supported types: `.pdf`, `.html`, `.htm`, `.xml`, `.json`, `.txt`, `.csv`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.docx`, `.xls`, `.xlsx`, `.zip`.
+**Saving the response as a file.** `save_response_as_file` stores the target step's response as a run file. Supported types: `.pdf`, `.html`, `.htm`, `.xml`, `.json`, `.txt`, `.csv`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.tif`, `.tiff`, `.docx`, `.xls`, `.xlsx`, `.zip`.
 
 ```json
 "save_response_as_file": {
@@ -1109,12 +1131,13 @@ Other per-step fields (`mutation_severity`, `is_auth_refresh`, `response_type`, 
 - `file_name` (required): ends in a supported extension, or in a `{{ context.* }}` template that resolves to a name with one (to name each file of a mixed-type loop from its content type). Letters, digits, spaces, `.`, `_`, `-` and `{{ context.* }}` templates; no `{{ steps.* }}`.
 - `metadata` (optional): object stored with the file.
 - `continue_on_empty_response` (optional): skip the upload instead of failing on an empty body (e.g. a 204).
+- `convert_to` (optional, api workflows only): `"pdf"` renders an HTML response as a PDF and stores that. `file_name` must then end in `.pdf`. Only for HTML responses: when documents come in several types, branch on the content type and use it on the HTML branch only.
 
 Files up to 100 MiB are accepted. Leave `max_response_bytes` out on this step; it defaults to that limit.
 
 Target step only, and not with `extract`, `repeat`, `credentials: "omit"` or `redirect_policy: "manual"`. The step then publishes `status`, `saved` (`true` or `false`), `skip_reason` when nothing was saved, and `body`: `{ "saved_file": "<name>" }`, or `null` if skipped.
 
-A non-2xx response never carries the file. To carry on when a document may be missing, list that code in `expected_status` (e.g. `{ "values": [200, 404] }`): the upload is then skipped with `skip_reason` `"non_2xx_status"` instead of failing the node. An empty body skipped by `continue_on_empty_response` reports `"empty_body"`. Codes not listed still fail, and a 2xx that does not match the extension always fails: a `.pdf` without a `%PDF` header, an image or Office file without its byte signature, or an HTML page (usually an expired session's login page) saved under any extension other than `.html`/`.htm`. When downloading a list of documents, record skips per document in `field_json_map` (e.g. `"downloadError": steps.file.saved ? null : ("HTTP " & $string(steps.file.status) & " " & steps.file.skip_reason)`) rather than dropping them.
+A non-2xx response never carries the file. To carry on when a document may be missing, list that code in `expected_status` (e.g. `{ "values": [200, 404] }`): the upload is then skipped with `skip_reason` `"non_2xx_status"` instead of failing the node. An empty body skipped by `continue_on_empty_response` reports `"empty_body"`. With `convert_to`, a response that is not HTML or is a login page fails the step, and a page that cannot be rendered (too large, too slow, blank without JavaScript, or showing a password field) is skipped with `"conversion_failed"`. The run loads the stylesheets, images, fonts and same-origin frames the page links to and includes them; `missing_files` counts those it could not load (0 when complete), so check it when a gap matters. JavaScript does not run, so content a script adds is missing and not counted: fetch that data in its own step instead. A sign-in page that asks only for a user name is not recognised: list the sign-in hosts in START `auth_expired_when.login_hosts`, which converting steps check too. Codes not listed still fail, and a 2xx that does not match the extension always fails: a `.pdf` without a `%PDF` header, an image or Office file without its byte signature, or an HTML page (usually an expired session's login page) saved under any extension other than `.html`/`.htm`. When downloading a list of documents, record skips per document in `field_json_map` (e.g. `"downloadError": steps.file.saved ? null : ("HTTP " & $string(steps.file.status) & " " & steps.file.skip_reason)`) rather than dropping them.
 
 **`extract` entries** (unique `name` per step):
 
@@ -1145,9 +1168,14 @@ Set `required: true` on every entry unless the value is genuinely optional. With
 | `accumulate`     | JSONata path collected from every page into one array, exposed as `steps.<id>.accumulated`                         |
 | `max_iterations` | **Required.** Hard cap, max 100                                                                                    |
 
-**Value flow:** pass values between steps with an inline `{{ steps.<id>.<name> }}` ref in `url`, `query`, `headers`, or a `body` leaf. There is no bindings list. Refs must name a step in the same node. Keep refs to `steps.*` and `context.*` plain paths: operators like `&` or `$count(...)` over them are rejected at save.
+**Value flow and live helpers:** pass values between steps with an inline `{{ steps.<id>.<name> }}` ref in `url`, `query`, `headers`, or a `body` leaf. There is no bindings list. Refs must name a step in the same node. Keep refs to `steps.*` and `context.*` plain paths: operators like `&` or `$count(...)` over them are rejected at save. Built-in step template functions:
 
-**Same origin:** with `credentials: "include"`, the request fires from the page the run is on. If that page's origin (subdomain included) differs from the request's, the fetch fails. Make sure an earlier node (often `START`) lands on the target origin.
+- `{{ $cookie("name") }}` — cookie value scoped to the step's target URL (e.g. double-submit CSRF header)
+- `{{ $localStorage("key") }}` / `{{ $sessionStorage("key") }}` — live page storage in browser runs, or the vault entry's persisted `local_storage` / `session_storage` in `type: "api"` runs
+- `{{ $domProperty("path") }}` — property on `window` (**browser workflows only**; rejected in `type: "api"`)
+- `{{ $idempotencyKey() }}` — deterministic per-operation UUID for safe write retries (**API workflows only**; allowed only in step `url`, `query`, `headers`, or `body`)
+
+**Browser vs API workflow execution:** in browser workflows with `credentials: "include"`, requests fire from the active page, so land on the target origin first (`START` or `NAVIGATE`). In `type: "api"` workflows, requests run browserless against the vault cookie jar (see **API Workflows** above; set `response_type: "json"` on JSON steps for default redirect-to-login detection).
 
 ### COMPONENT_CALL
 
@@ -1172,7 +1200,25 @@ Runs a reusable component (a group of nodes with a Start, an End and a declared 
 - Isolation: the body starts with an empty scope and sees only its declared inputs. Inside, read an input as `{{context.component_inputs.<name>}}`; read a credential input as `{{$lookup(context.inputs, context.component_inputs.<name>).USER_NAME}}`. Return a value by writing `context.component_outputs.<name>` (Transform `SET`) and declaring it in the component's `output_schema`. Anything else the body writes is discarded when the call returns, so extracted data must be exported or the run result and later nodes will not see it.
 - A credential input is marked `"x-cc-type": "credential"` in `input_schema` and takes a vault alias. A credential cannot be returned as an output.
 - A component cannot call itself, directly or indirectly. Failures use `SERVER-E0007` with a `reason`.
-- Edit the interface with `PUT /workflow-components/{component_id}` (workspace components) or the workflow's `local_components` (local ones). Selecting nodes in the visualizer and choosing "Save as Component" builds the call, inputs and outputs for you.
+- Error handling: `parameters.catches` (ordered) and `parameters.finally` (one). Catch: `{ errors: ["CODE"] | ["*"], recover?: boolean, component: {static ref}, input_mappings, output_mappings? }`. First match wins; `["*"]` must be alone and last; an empty `errors` is rejected. `recover: false` (default) runs the catch as soon as it matches; `true` lets recovery try first, then matches the final error. A target the call writes but a catch's `output_mappings` does not stays unset after that catch runs (allowed, but later nodes reading it get no value). Finally: `{ component, input_mappings, runOnCancel? }`, no outputs; runs on success, caught or uncaught error and timeout, at least once; it runs on cancel only with `runOnCancel: true` (a cancel then waits up to 60s for it; a second stop or `force=true` stops at once), otherwise a cancel stops the run immediately. Handler refs are static (no `{{…}}`).
+- Handler inputs come only from `input_mappings`: `{{context.call_error.code|message|node_id|component_path}}` in a catch, `{{context.call_outcome.status}}` (`success`, `caught`, `uncaught`, `cancelled`, `timeout`) and `.error` in finally. Not readable inside component nodes, never in run results. A catch component ending on an `END` with `errored: true` re-raises (finally runs first). Unwinds innermost first; a handler failure does not trigger the same call's catch; a failing catch still runs the finally and carries the original error. Not catchable: `SERVER-*` codes, memory budget, stop requests, pending human decisions. A caught error is not a run failure.
+
+```json
+{
+  "action": "COMPONENT_CALL",
+  "parameters": {
+    "component": { "type": "global", "ref": "portal-login", "version": 3 },
+    "input_mappings": { "username": "{{context.inputs.username}}" },
+    "output_mappings": { "session_token": "context.outputs.token" },
+    "catches": [
+      { "errors": ["INVALID_CREDENTIALS"], "recover": false, "component": { "type": "local", "ref": "report-bad-login" }, "input_mappings": { "code": "{{context.call_error.code}}" }, "output_mappings": { "session_token": "context.outputs.token" } },
+      { "errors": ["*"], "recover": true, "component": { "type": "global", "ref": "reset-to-home" }, "input_mappings": {}, "output_mappings": { "session_token": "context.outputs.token" } }
+    ],
+    "finally": { "component": { "type": "global", "ref": "desktop-return-to-start" }, "input_mappings": { "outcome": "{{context.call_outcome.status}}" } }
+  }
+}
+```
+- Edit the interface with `PUT /workflow-components/{component_id}` (workspace components) or the workflow's `local_components` (local ones). Selecting nodes in the visualizer and choosing "Save as Component" builds the call, inputs and outputs for you. One node is enough. A selection that changes `context.inputs.<name>` works on a copy and returns it through an output that the call maps back onto `context.inputs.<name>`.
 
 ## Error Codes
 
