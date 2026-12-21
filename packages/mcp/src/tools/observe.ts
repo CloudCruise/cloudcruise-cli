@@ -10,6 +10,7 @@ import {
   structured,
   waitForChange,
   type Handle,
+  type ServerProfile,
   type ToolContext,
   type Wait
 } from "./common.js"
@@ -36,9 +37,11 @@ export interface ObserveTiming {
   delaysMs: number[]
   /** The longest a client lets a call run silent, by its clientInfo name or User-Agent. */
   capMs: (client: string | undefined) => number
+  /** The longest observe waits for runs.list_paused before it reports a paused run without the reason. */
+  pausedReadMs?: number
 }
 
-export const OBSERVE_TIMING: ObserveTiming = { delaysMs: [1000, 2000, 5000, 10_000], capMs: waitCapMs }
+export const OBSERVE_TIMING: ObserveTiming = { delaysMs: [1000, 2000, 5000, 10_000], capMs: waitCapMs, pausedReadMs: 5000 }
 
 // Each client gives up on a silent call at its own limit. Claude Code fails an HTTP
 // call with no response byte for 60 s; Claude.ai documents 240 s per tool call.
@@ -76,7 +79,7 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
     {
       title: "Follow a run or builder turn",
       description:
-        `Follow a run started with run, or a builder turn started with build. Without after, returns the current state at once. With after (pass the after value from the last result), waits until something changes, then returns what changed. Keep calling with the same handle and the latest after until done is true, before you reply: nothing notifies you or the user when it finishes. done stays false while the builder waits on a secret the user types in the dashboard. A run's result carries its run_id; a builder turn's carries the conversation_id, and the workflow_id once the builder has saved the workflow. links holds their pages in the CloudCruise dashboard, to hand the user. ${STOP} ${END}`,
+        `Follow a run started with run, or a builder turn started with build. Without after, returns the current state at once. With after (pass the after value from the last result), waits until something changes, then returns what changed. Keep calling with the same handle and the latest after until done is true, before you reply: nothing notifies you or the user when it finishes. done stays false while the builder waits on a secret the user types in the dashboard. A paused run stays done false but returns holds, why it is held, and a next that ends your turn: follow it. A run's result carries its run_id; a builder turn's carries the conversation_id, and the workflow_id once the builder has saved the workflow. links holds their pages in the CloudCruise dashboard, to hand the user. ${STOP} ${END}`,
       inputSchema: z.object({
         handle: z.string().describe("The handle run or build returned"),
         after: z.string().optional().describe("The after value from the last result"),
@@ -114,6 +117,18 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
             fields: z.array(z.record(z.string(), z.unknown()))
           })
           .optional(),
+        holds: z
+          .array(
+            z.object({
+              kind: z.enum(["workflow", "credential", "run_window"]),
+              reason: z.string().nullable(),
+              paused_at: z.string().nullable(),
+              resumes_at: z.string().nullable().optional(),
+              workflow_id: z.string().optional(),
+              credential_id: z.string().optional()
+            })
+          )
+          .optional(),
         successor_conversation_id: z.string().optional(),
         links: linksSchema,
         next: z.string().optional()
@@ -129,7 +144,9 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
       const api = client(tool, ctx, ref.workspaceId)
       const wait = { waitMs, delaysMs: timing.delaysMs, signal: ctx.mcpReq.signal }
       const appUrl = tool.config.appUrl
-      return ref.kind === "run" ? observeRun(api, ref, after, wait, appUrl) : observeTurn(api, ref, after, wait, appUrl)
+      return ref.kind === "run"
+        ? observeRun(api, ref, after, wait, appUrl, tool.profile ?? "full", timing.pausedReadMs ?? 5000)
+        : observeTurn(api, ref, after, wait, appUrl)
     }
   )
 }
@@ -139,7 +156,9 @@ async function observeRun(
   ref: Handle,
   after: string | undefined,
   wait: Wait,
-  appUrl: string | undefined
+  appUrl: string | undefined,
+  profile: ServerProfile,
+  pausedReadMs: number
 ): Promise<CallToolResult> {
   let cursor = after === undefined ? undefined : parseCursor(after)
   let run: Run
@@ -151,6 +170,7 @@ async function observeRun(
   // A cursor ahead of the run (only after a staff rollback) describes nothing it can compare.
   if (cursor && cursor.retries > retries(run)) cursor = undefined
   const done = !!run.finalized_at
+  const workflowId = typeof run.workflow_id === "string" ? run.workflow_id : undefined
   const out: Record<string, unknown> = {
     run_id: ref.id,
     status: run.status,
@@ -158,7 +178,7 @@ async function observeRun(
     attempt: retries(run) + 1,
     done,
     after: formatCursor(run),
-    links: links(appUrl, { runId: ref.id, workflowId: typeof run.workflow_id === "string" ? run.workflow_id : undefined })
+    links: links(appUrl, { runId: ref.id, workflowId })
   }
   // An after that can't be read is treated as none, so the caller sees the current state.
   if (after !== undefined && !cursor) out.history_reset = true
@@ -167,10 +187,135 @@ async function observeRun(
     if (run.status !== "execution.success") {
       out.errors = (run.errors ?? []).map((e) => ({ message: e.message ?? null, code: e.error_code ?? null }))
     }
+  } else if (state(run.status) === "paused") {
+    // A paused run moves only when a person lifts the pause or its run window opens:
+    // say why, and hand the choice to the user instead of polling.
+    const signal = AbortSignal.any([wait.signal, AbortSignal.timeout(pausedReadMs)])
+    const holds = await heldBy(api, ref.id, workflowId, signal)
+    if (holds.length) out.holds = holds
+    out.statusMessage = `${out.statusMessage} ${holdsMessage(holds)}`
+    out.next = pausedNext(holds, profile, ref.workspaceId, (out.links as { run?: string } | undefined)?.run)
   } else {
     out.next = KEEP_OBSERVING
   }
   return structured(out)
+}
+
+/** The response of runs.list_paused (GET /runs/paused), as far as observe reads it. */
+interface PausedResources {
+  pausedWorkflows?: Record<string, PauseData | null>
+  pausedCredentials?: Record<string, PauseData | null>
+  heldRuns?: {
+    workflows?: Record<string, { session_ids?: string[] }>
+    credentials?: Record<string, { session_ids?: string[] }>
+  }
+}
+
+interface PauseData {
+  paused_at?: number
+  reason?: string
+  source?: string
+  resumes_at?: number | null
+}
+
+export interface Hold {
+  kind: "workflow" | "credential" | "run_window"
+  reason: string | null
+  paused_at: string | null
+  resumes_at?: string | null
+  workflow_id?: string
+  credential_id?: string
+}
+
+const WORKFLOW_PAUSE = "dispatcher:pause:workflow:"
+const CREDENTIAL_PAUSE = "dispatcher:pause:credential:"
+
+// Finds what holds the run in runs.list_paused: the pauses whose heldRuns list its session id.
+// heldRuns lists at most 50 runs a pause, so a run missing from it falls back to its workflow's pause.
+// A failed or slow read (a role without access, an API without the operation, a stalled API,
+// a cancelled call) holds nothing known.
+async function heldBy(
+  api: StrataClient,
+  runId: string,
+  workflowId: string | undefined,
+  signal: AbortSignal
+): Promise<Hold[]> {
+  let paused: PausedResources
+  try {
+    paused = await api.get<PausedResources>("/runs/paused", { signal })
+  } catch {
+    return []
+  }
+  const holds: Hold[] = []
+  const holding = (entry: { session_ids?: string[] } | undefined) => !!entry?.session_ids?.includes(runId)
+  const workflows = Object.entries(paused.pausedWorkflows ?? {}).filter(([key]) => key.startsWith(WORKFLOW_PAUSE))
+  const credentials = Object.entries(paused.pausedCredentials ?? {}).filter(([key]) => key.startsWith(CREDENTIAL_PAUSE))
+  let matched = workflows.filter(([key]) => holding(paused.heldRuns?.workflows?.[key]))
+  const byCredential = credentials.filter(([key]) => holding(paused.heldRuns?.credentials?.[key]))
+  if (!matched.length && !byCredential.length && workflowId) {
+    matched = workflows.filter(([key]) => key.split(":").pop() === workflowId)
+  }
+  for (const [key, pause] of matched) {
+    const id = key.slice(WORKFLOW_PAUSE.length).split(":")[1]
+    const window = pause?.source === "run_window"
+    holds.push({
+      kind: window ? "run_window" : "workflow",
+      reason: pause?.reason ?? null,
+      paused_at: iso(pause?.paused_at),
+      ...(window ? { resumes_at: iso(pause?.resumes_at) } : {}),
+      workflow_id: id
+    })
+  }
+  for (const [key, pause] of byCredential) {
+    holds.push({
+      kind: "credential",
+      reason: pause?.reason ?? null,
+      paused_at: iso(pause?.paused_at),
+      credential_id: key.slice(CREDENTIAL_PAUSE.length)
+    })
+  }
+  return holds
+}
+
+function iso(ms: number | null | undefined): string | null {
+  return typeof ms === "number" ? new Date(ms).toISOString() : null
+}
+
+function holdsMessage(holds: Hold[]): string {
+  if (!holds.length) return "It is held by a pause, and the reason isn't available."
+  return holds
+    .map((hold) => {
+      const why = hold.reason ? `: ${hold.reason}` : ""
+      if (hold.kind === "run_window") {
+        const when = hold.resumes_at ? ` It starts on its own when the window opens, at ${hold.resumes_at}.` : " It starts on its own when the window opens."
+        return `It is held by workflow ${hold.workflow_id}'s run window${why}.${when}`
+      }
+      if (hold.kind === "workflow") return `It is held because workflow ${hold.workflow_id} is paused${why}.`
+      return `It is held because vault credential ${hold.credential_id} is paused${why}.`
+    })
+    .join(" ")
+}
+
+// Ends the agent's turn: nothing moves a paused run but a person or the clock.
+function pausedNext(holds: Hold[], profile: ServerProfile, workspaceId: string, runLink: string | undefined): string {
+  const tell = "The run is paused and won't move until a person lifts the pause. Tell the user why it is held (statusMessage and holds),"
+  const end = "then end your turn. If the user asks you to resume it, do so, then call observe again with the same handle and this after."
+  if (profile === "openai") {
+    const where = runLink ? ` in the CloudCruise dashboard, ${runLink}` : " in the CloudCruise dashboard"
+    const window = holds.some((hold) => hold.kind === "run_window") ? " or wait for its run window to open" : ""
+    return `${tell} and that they can resume it${where}${window}; ${end}`
+  }
+  const unpause = (resource: string, id: string | undefined) =>
+    `call_write with operation runs.unpause, workspace_id ${workspaceId} and arguments { body: { pause_resource: "${resource}", resource_ids: ["${id}"] } }`
+  const offers = holds.map((hold) => {
+    if (hold.kind === "run_window") return `to wait for the window, or to run it now with ${unpause("run_window", hold.workflow_id)}`
+    if (hold.kind === "workflow") return `to unpause workflow ${hold.workflow_id} with ${unpause("workflow", hold.workflow_id)}`
+    return `to unpause the credential with ${unpause("credential", hold.credential_id)}`
+  })
+  const offer = offers.length
+    ? `and offer ${offers.join("; and ")}.`
+    : `and offer to find the pause with call_read, operation runs.list_paused, workspace_id ${workspaceId}, and lift it with runs.unpause.`
+  return `${tell} ${offer} Don't unpause unless the user asks; ${end}`
 }
 
 async function observeTurn(
@@ -327,7 +472,6 @@ function statusMessage(run: Run, cursor: Cursor | undefined): string {
   } else if (now !== cursor.status) line = `Was ${cursor.status}, now ${now}.`
   else line = `No change since your last call; still ${now}.`
   if (now === "failed") line += " It may still be retried."
-  if (now === "paused") line += " It continues when its runs are resumed."
   return line
 }
 

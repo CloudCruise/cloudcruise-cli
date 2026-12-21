@@ -12,7 +12,7 @@ const INVOICE = "6f1d2c3a-0b4e-4c5d-9e8f-1a2b3c4d5e6f"
 const OTHER_WORKSPACE = "0d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a"
 const DONE = "2026-11-09T12:00:00Z"
 // Reads every 20 ms, waits at most 400 ms: holds take milliseconds, not minutes.
-const TIMING = { delaysMs: [20], capMs: () => 400 }
+const TIMING = { delaysMs: [20], capMs: () => 400, pausedReadMs: 100 }
 
 let api: FakeApi
 let mcp: McpHttpServer
@@ -364,4 +364,191 @@ test("an unfinished run tells the agent to keep observing in this turn", async (
     out.next,
     "Not finished, and neither you nor the user is notified when it finishes. Call observe again now with the same handle and this after, and keep going until done is true; don't end your turn or say you'll check back."
   )
+})
+
+// A paused run waits on a person: observe says why and ends the agent's turn instead of polling.
+const WF_KEY = `dispatcher:pause:workflow:${WORKSPACE}:${INVOICE}`
+const CRED_ID = `${WORKSPACE}:billing-bot:portal.example.com:8443`
+const CRED_KEY = `dispatcher:pause:credential:${CRED_ID}`
+const PAUSED_AT = Date.UTC(2026, 11, 21, 9, 0, 0)
+const OPENS_AT = Date.UTC(2026, 11, 22, 13, 0, 0)
+
+function pausedList(opts: {
+  workflows?: Record<string, unknown>
+  credentials?: Record<string, unknown>
+  heldWorkflows?: Record<string, string[]>
+  heldCredentials?: Record<string, string[]>
+}): Record<string, unknown> {
+  const entries = (held: Record<string, string[]> = {}) =>
+    Object.fromEntries(Object.entries(held).map(([key, ids]) => [key, { count: ids.length, session_ids: ids }]))
+  return {
+    pausedWorkflows: opts.workflows ?? {},
+    pausedCredentials: opts.credentials ?? {},
+    heldRuns: { total: 1, unattributed: 0, workflows: entries(opts.heldWorkflows), credentials: entries(opts.heldCredentials) }
+  }
+}
+
+async function observePaused(list: Record<string, unknown> | number, url = mcpUrl) {
+  const { id, handle } = scripted([{ status: "execution.paused", workflow_id: INVOICE }])
+  api.paused = typeof list === "number" ? list : JSON.parse(JSON.stringify(list).replaceAll("$RUN", id))
+  try {
+    return { id, out: (await tool("observe", { handle }, url)).structuredContent! }
+  } finally {
+    api.paused = pausedList({})
+  }
+}
+
+test("a run held by a paused workflow says why and ends the turn with an offer to unpause it", async () => {
+  const { id, out } = await observePaused(
+    pausedList({
+      workflows: { [WF_KEY]: { paused_at: PAUSED_AT, reason: "Paused because the supplier portal is retired", source: "manual" } },
+      heldWorkflows: { [WF_KEY]: ["$RUN"] }
+    })
+  )
+  assert.equal(out.done, false)
+  assert.equal(out.status, "execution.paused")
+  assert.deepEqual(out.holds, [
+    { kind: "workflow", reason: "Paused because the supplier portal is retired", paused_at: "2026-12-21T09:00:00.000Z", workflow_id: INVOICE }
+  ])
+  assert.match(String(out.statusMessage), new RegExp(`workflow ${INVOICE} is paused: Paused because the supplier portal is retired`))
+  assert.match(String(out.next), /Tell the user why it is held/)
+  assert.match(String(out.next), new RegExp(`runs\\.unpause, workspace_id ${WORKSPACE} and arguments \\{ body: \\{ pause_resource: "workflow", resource_ids: \\["${INVOICE}"\\] \\} \\}`))
+  assert.match(String(out.next), /Don't unpause unless the user asks; then end your turn/)
+  assert.doesNotMatch(String(out.next), /keep going until done is true/)
+  assert.ok(api.requests.some((r) => r.path === "/runs/paused" && r.headers["x-workspace-id"] === WORKSPACE), id)
+})
+
+test("a run held by a paused credential names the credential_id runs.unpause takes", async () => {
+  const { out } = await observePaused(
+    pausedList({
+      credentials: { [CRED_KEY]: { paused_at: PAUSED_AT, reason: "The site says the account is locked", source: "error_code" } },
+      heldCredentials: { [CRED_KEY]: ["$RUN"] }
+    })
+  )
+  assert.deepEqual(out.holds, [
+    { kind: "credential", reason: "The site says the account is locked", paused_at: "2026-12-21T09:00:00.000Z", credential_id: CRED_ID }
+  ])
+  assert.match(String(out.statusMessage), new RegExp(`vault credential ${CRED_ID} is paused: The site says the account is locked`))
+  assert.match(String(out.next), new RegExp(`pause_resource: "credential", resource_ids: \\["${CRED_ID}"\\]`))
+  assert.match(String(out.next), /end your turn/)
+})
+
+test("a run held by a closed run window says when it opens and offers to run it now", async () => {
+  const { out } = await observePaused(
+    pausedList({
+      workflows: { [WF_KEY]: { paused_at: PAUSED_AT, reason: "Outside the workflow's run window", source: "run_window", resumes_at: OPENS_AT } },
+      heldWorkflows: { [WF_KEY]: ["$RUN"] }
+    })
+  )
+  assert.deepEqual(out.holds, [
+    {
+      kind: "run_window",
+      reason: "Outside the workflow's run window",
+      paused_at: "2026-12-21T09:00:00.000Z",
+      resumes_at: "2026-12-22T13:00:00.000Z",
+      workflow_id: INVOICE
+    }
+  ])
+  assert.match(String(out.statusMessage), /starts on its own when the window opens, at 2026-12-22T13:00:00.000Z/)
+  assert.match(String(out.next), new RegExp(`to wait for the window, or to run it now with .*pause_resource: "run_window", resource_ids: \\["${INVOICE}"\\]`))
+})
+
+test("a run held by both its workflow and a credential lists both holds", async () => {
+  const { out } = await observePaused(
+    pausedList({
+      workflows: { [WF_KEY]: { paused_at: PAUSED_AT, reason: "Paused by hand", source: "manual" } },
+      credentials: { [CRED_KEY]: { paused_at: PAUSED_AT, reason: "Locked account", source: "error_code" } },
+      heldWorkflows: { [WF_KEY]: ["$RUN"] },
+      heldCredentials: { [CRED_KEY]: ["$RUN"] }
+    })
+  )
+  assert.deepEqual((out.holds as { kind: string }[]).map((h) => h.kind), ["workflow", "credential"])
+  assert.match(String(out.next), /pause_resource: "workflow".*; and .*pause_resource: "credential"/)
+})
+
+test("a paused run missing from heldRuns, which lists 50 runs a pause, falls back to its workflow's pause", async () => {
+  const { out } = await observePaused(
+    pausedList({
+      workflows: { [WF_KEY]: { paused_at: PAUSED_AT, reason: "Paused by hand", source: "manual" } },
+      heldWorkflows: { [WF_KEY]: ["run_someone_else"] }
+    })
+  )
+  assert.deepEqual((out.holds as { kind: string; workflow_id: string }[]).map((h) => [h.kind, h.workflow_id]), [["workflow", INVOICE]])
+})
+
+test("a paused run still ends the turn when runs.list_paused can't be read or names no pause", async () => {
+  for (const list of [403, pausedList({})]) {
+    const { out } = await observePaused(list)
+    assert.equal(out.done, false)
+    assert.equal(out.holds, undefined)
+    assert.match(String(out.statusMessage), /held by a pause, and the reason isn't available/)
+    assert.match(String(out.next), new RegExp(`call_read, operation runs\\.list_paused, workspace_id ${WORKSPACE}`))
+    assert.match(String(out.next), /end your turn/)
+  }
+})
+
+test("on /openai/mcp, which has no unpause tool, a paused run points the user at the dashboard", async () => {
+  const { id, out } = await observePaused(
+    pausedList({
+      workflows: { [WF_KEY]: { paused_at: PAUSED_AT, reason: "Paused by hand", source: "manual" } },
+      heldWorkflows: { [WF_KEY]: ["$RUN"] }
+    }),
+    mcpUrl.replace(/\/mcp$/, "/openai/mcp")
+  )
+  assert.match(String(out.next), new RegExp(`resume it in the CloudCruise dashboard, https://app\\.example\\.test/runs\\?sessionId=${id}`))
+  assert.doesNotMatch(String(out.next), /call_write/)
+  assert.match(String(out.next), /end your turn/)
+})
+
+test("INSTRUCTIONS let a paused run end the turn", async () => {
+  const { INSTRUCTIONS } = await import("../dist/tools/index.js")
+  assert.match(INSTRUCTIONS, /Don't end your turn while done is false unless observe's next tells you to/)
+  assert.match(INSTRUCTIONS, /A paused run \(status execution\.paused\) waits on a person/)
+  assert.doesNotMatch(INSTRUCTIONS, /Never end your turn while done is false/)
+})
+
+test("observe with after on a run that stays paused waits, then still says why and ends the turn", async () => {
+  const { id, handle } = scripted([{ status: "execution.paused", workflow_id: INVOICE }])
+  api.paused = pausedList({
+    credentials: { [CRED_KEY]: { paused_at: PAUSED_AT, reason: "Locked account", source: "error_code" } },
+    heldCredentials: { [CRED_KEY]: [id] }
+  })
+  try {
+    const first = (await tool("observe", { handle })).structuredContent!
+    assert.equal(first.after, "r0.paused")
+    const second = (await tool("observe", { handle, after: first.after })).structuredContent!
+    assert.match(String(second.statusMessage), /No change since your last call; still paused\. It is held because vault credential/)
+    assert.deepEqual((second.holds as { kind: string }[]).map((h) => h.kind), ["credential"])
+    assert.match(String(second.next), /end your turn/)
+  } finally {
+    api.paused = pausedList({})
+  }
+})
+
+test("a run that leaves paused after an unpause goes back to keep observing", async () => {
+  const { handle } = scripted([{ status: "execution.paused", workflow_id: INVOICE }, { status: "execution.start" }])
+  const first = (await tool("observe", { handle })).structuredContent!
+  const second = (await tool("observe", { handle, after: first.after })).structuredContent!
+  assert.match(String(second.statusMessage), /Was paused, now start/)
+  assert.equal(second.holds, undefined)
+  assert.match(String(second.next), /keep going until done is true/)
+})
+
+test("a runs.list_paused read that stalls past its limit still ends the turn without the reason", async () => {
+  api.pausedDelayMs = 1000
+  try {
+    const started = Date.now()
+    const { out } = await observePaused(
+      pausedList({
+        workflows: { [WF_KEY]: { paused_at: PAUSED_AT, reason: "Paused by hand", source: "manual" } },
+        heldWorkflows: { [WF_KEY]: ["$RUN"] }
+      })
+    )
+    assert.ok(Date.now() - started < 800, "observe gives up on the slow read")
+    assert.equal(out.holds, undefined)
+    assert.match(String(out.statusMessage), /held by a pause, and the reason isn't available/)
+    assert.match(String(out.next), /end your turn/)
+  } finally {
+    api.pausedDelayMs = 0
+  }
 })
