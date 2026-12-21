@@ -3,6 +3,10 @@ name: Sync remote skills
 # The workflow DSL skill is served by docs.cloudcruise.com. The copy under skills/ exists for the plugins and the
 # npm package, so it is kept byte-identical to the served file and committed
 # straight to main. The publish workflow refuses a release with a stale copy.
+#
+# main requires pull requests, and GITHUB_TOKEN cannot bypass that rule, so the push authenticates as the
+# skill-sync GitHub App, which is on main's bypass list. Its key lives in the skill-sync environment, which
+# only main may deploy to.
 
 on:
   schedule:
@@ -10,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sync-remote-skills
@@ -19,10 +23,19 @@ jobs:
   sync:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: skill-sync
     steps:
+      - id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.SKILL_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SKILL_SYNC_APP_PRIVATE_KEY }}
+          permission-contents: write
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
+          token: ${{ steps.app-token.outputs.token }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -35,12 +48,16 @@ jobs:
       - run: node scripts/sync-remote-skills.mjs
 
       - name: Commit the synced skills
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           if git diff --quiet -- skills; then
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bot_id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
           git add skills
           git commit -m "chore(skills): sync remote skills from docs.cloudcruise.com"
           git push origin HEAD:main
