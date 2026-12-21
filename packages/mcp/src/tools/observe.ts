@@ -82,7 +82,8 @@ interface Cursor {
   waiting?: string
 }
 
-const CURSOR = /^r(\d+)\.([a-z_]+)(?:\.w([a-z_]+))?$/
+// The wait part is <kind>-<start time in base-36 ms>, so a second wait of the same kind is a change.
+const CURSOR = /^r(\d+)\.([a-z_]+)(?:\.w([a-z_]+(?:-[0-9a-z]+)?))?$/
 
 export function registerObserve(server: McpServer, tool: ToolContext, timing: ObserveTiming = OBSERVE_TIMING): void {
   server.registerTool(
@@ -513,12 +514,23 @@ function changed(run: Run, cursor: Cursor): boolean {
     !!run.finalized_at ||
     retries(run) !== cursor.retries ||
     state(run.status) !== cursor.status ||
-    waitingKind(run) !== cursor.waiting
+    !sameWait(run, cursor)
   )
 }
 
-function waitingKind(run: Run): string | undefined {
-  return run.finalized_at ? undefined : (run.waiting_for?.kind ?? undefined)
+// The wait's kind plus when it started: two successive MFA steps differ by start time.
+function waitingKey(run: Run): string | undefined {
+  const waiting = run.finalized_at ? undefined : run.waiting_for
+  if (!waiting) return undefined
+  const started = waiting.since ? Date.parse(waiting.since) : Number.NaN
+  return Number.isFinite(started) ? `${waiting.kind}-${started.toString(36)}` : waiting.kind
+}
+
+// A cursor without a start time (a wait with no since) compares by kind alone.
+function sameWait(run: Run, cursor: Cursor): boolean {
+  const key = waitingKey(run)
+  if (!key || !cursor.waiting) return key === cursor.waiting
+  return cursor.waiting.includes("-") ? key === cursor.waiting : run.waiting_for?.kind === cursor.waiting
 }
 
 function statusMessage(run: Run, cursor: Cursor | undefined): string {
@@ -531,8 +543,9 @@ function statusMessage(run: Run, cursor: Cursor | undefined): string {
   else if (requeues > 0) {
     line = `Requeued ${requeues === 1 ? "once" : `${requeues} times`} since your last call: the run hit an error it can retry (attempt ${attempt}); now ${now}.`
   } else if (now !== cursor.status) line = `Was ${cursor.status}, now ${now}.`
-  else if (cursor.waiting && !waitingKind(run)) line = `The wait on a person ended; now ${now} (attempt ${attempt}).`
-  else if (!cursor.waiting && waitingKind(run)) line = `Currently ${now} (attempt ${attempt}).`
+  else if (cursor.waiting && !waitingKey(run)) line = `The wait on a person ended; now ${now} (attempt ${attempt}).`
+  else if (!cursor.waiting && waitingKey(run)) line = `Currently ${now} (attempt ${attempt}).`
+  else if (!sameWait(run, cursor)) line = `The earlier wait on a person ended and a new one started; now ${now} (attempt ${attempt}).`
   else line = `No change since your last call; still ${now}.`
   if (now === "failed") line += " It may still be retried."
   return line
@@ -545,8 +558,8 @@ function parseCursor(after: string): Cursor | undefined {
 }
 
 function formatCursor(run: Run): string {
-  const kind = waitingKind(run)
-  return `r${retries(run)}.${state(run.status)}${kind ? `.w${kind}` : ""}`
+  const key = waitingKey(run)
+  return `r${retries(run)}.${state(run.status)}${key ? `.w${key}` : ""}`
 }
 
 function retries(run: Run): number {

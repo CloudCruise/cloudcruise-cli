@@ -569,11 +569,13 @@ const INTERACTION_WAIT = {
   interaction: { node_id: "node-mfa", step: "Enter verification code", fields: { type: "object" } }
 }
 
+const waitKey = (wait: { kind: string; since: string }) => `${wait.kind}-${Date.parse(wait.since).toString(36)}`
+
 test("a run waiting on a recovery decision relays the question with the run link and ends the turn", async () => {
   const { id, handle } = scripted([{ status: "execution.start", waiting_for: DECISION_WAIT }])
   const out = (await tool("observe", { handle })).structuredContent!
   assert.equal(out.done, false)
-  assert.equal(out.after, "r0.start.wdecision")
+  assert.equal(out.after, `r0.start.w${waitKey(DECISION_WAIT)}`)
   assert.deepEqual(out.waiting, {
     kind: "decision",
     question: DECISION_WAIT.question,
@@ -588,7 +590,7 @@ test("a run waiting on a recovery decision relays the question with the run link
 test("a run waiting on an MFA code names the step and never steers the agent to send the code", async () => {
   const { handle } = scripted([{ status: "execution.start", waiting_for: INTERACTION_WAIT }])
   const out = (await tool("observe", { handle })).structuredContent!
-  assert.equal(out.after, "r0.start.winteraction")
+  assert.equal(out.after, `r0.start.w${waitKey(INTERACTION_WAIT)}`)
   assert.deepEqual(out.waiting, {
     kind: "interaction",
     question: INTERACTION_WAIT.question,
@@ -610,13 +612,30 @@ test("observe wakes when a wait starts and when it ends, then goes back to keep 
   const first = (await tool("observe", { handle })).structuredContent!
   assert.equal(first.after, "r0.start")
   const second = (await tool("observe", { handle, after: first.after })).structuredContent!
-  assert.equal(second.after, "r0.start.winteraction")
+  assert.equal(second.after, `r0.start.w${waitKey(INTERACTION_WAIT)}`)
   assert.equal((second.waiting as { kind: string }).kind, "interaction")
   const third = (await tool("observe", { handle, after: second.after })).structuredContent!
   assert.equal(third.after, "r0.start")
   assert.equal(third.waiting, undefined)
   assert.match(String(third.statusMessage), /The wait on a person ended; now start/)
   assert.match(String(third.next), /keep going until done is true/)
+})
+
+test("a second wait of the same kind wakes observe with the new question", async () => {
+  const NEXT_WAIT = { ...INTERACTION_WAIT, since: "2026-12-21T15:02:00.000Z", expires_at: "2026-12-21T15:05:00.000Z", question: "Enter the code sent to your email", interaction: { ...INTERACTION_WAIT.interaction, node_id: "node-email", step: "Enter email code" } }
+  const { handle } = scripted([
+    { status: "execution.start", waiting_for: INTERACTION_WAIT },
+    { status: "execution.start", waiting_for: NEXT_WAIT }
+  ])
+  const first = (await tool("observe", { handle })).structuredContent!
+  const started = Date.now()
+  const second = (await tool("observe", { handle, after: first.after })).structuredContent!
+  assert.ok(Date.now() - started < 800, "returns at once instead of holding until the cap")
+  assert.notEqual(second.after, first.after)
+  assert.equal(second.after, `r0.start.w${waitKey(NEXT_WAIT)}`)
+  assert.equal((second.waiting as { question: string }).question, "Enter the code sent to your email")
+  assert.match(String(second.statusMessage), /The earlier wait on a person ended and a new one started; now start/)
+  assert.match(String(second.next), /Then end your turn/)
 })
 
 test("a waiting run that finishes reports done with no waiting", async () => {
