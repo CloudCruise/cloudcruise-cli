@@ -37,9 +37,11 @@ export interface ObserveTiming {
   delaysMs: number[]
   /** The longest a client lets a call run silent, by its clientInfo name or User-Agent. */
   capMs: (client: string | undefined) => number
+  /** The longest observe waits for runs.list_paused before it reports a paused run without the reason. */
+  pausedReadMs?: number
 }
 
-export const OBSERVE_TIMING: ObserveTiming = { delaysMs: [1000, 2000, 5000, 10_000], capMs: waitCapMs }
+export const OBSERVE_TIMING: ObserveTiming = { delaysMs: [1000, 2000, 5000, 10_000], capMs: waitCapMs, pausedReadMs: 5000 }
 
 // Each client gives up on a silent call at its own limit. Claude Code fails an HTTP
 // call with no response byte for 60 s; Claude.ai documents 240 s per tool call.
@@ -143,7 +145,7 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
       const wait = { waitMs, delaysMs: timing.delaysMs, signal: ctx.mcpReq.signal }
       const appUrl = tool.config.appUrl
       return ref.kind === "run"
-        ? observeRun(api, ref, after, wait, appUrl, tool.profile ?? "full")
+        ? observeRun(api, ref, after, wait, appUrl, tool.profile ?? "full", timing.pausedReadMs ?? 5000)
         : observeTurn(api, ref, after, wait, appUrl)
     }
   )
@@ -155,7 +157,8 @@ async function observeRun(
   after: string | undefined,
   wait: Wait,
   appUrl: string | undefined,
-  profile: ServerProfile
+  profile: ServerProfile,
+  pausedReadMs: number
 ): Promise<CallToolResult> {
   let cursor = after === undefined ? undefined : parseCursor(after)
   let run: Run
@@ -187,7 +190,8 @@ async function observeRun(
   } else if (state(run.status) === "paused") {
     // A paused run moves only when a person lifts the pause or its run window opens:
     // say why, and hand the choice to the user instead of polling.
-    const holds = await heldBy(api, ref.id, workflowId)
+    const signal = AbortSignal.any([wait.signal, AbortSignal.timeout(pausedReadMs)])
+    const holds = await heldBy(api, ref.id, workflowId, signal)
     if (holds.length) out.holds = holds
     out.statusMessage = `${out.statusMessage} ${holdsMessage(holds)}`
     out.next = pausedNext(holds, profile, ref.workspaceId, (out.links as { run?: string } | undefined)?.run)
@@ -228,11 +232,17 @@ const CREDENTIAL_PAUSE = "dispatcher:pause:credential:"
 
 // Finds what holds the run in runs.list_paused: the pauses whose heldRuns list its session id.
 // heldRuns lists at most 50 runs a pause, so a run missing from it falls back to its workflow's pause.
-// A failed read (a role without access, an API without the operation) holds nothing known.
-async function heldBy(api: StrataClient, runId: string, workflowId: string | undefined): Promise<Hold[]> {
+// A failed or slow read (a role without access, an API without the operation, a stalled API,
+// a cancelled call) holds nothing known.
+async function heldBy(
+  api: StrataClient,
+  runId: string,
+  workflowId: string | undefined,
+  signal: AbortSignal
+): Promise<Hold[]> {
   let paused: PausedResources
   try {
-    paused = await api.get<PausedResources>("/runs/paused")
+    paused = await api.get<PausedResources>("/runs/paused", { signal })
   } catch {
     return []
   }

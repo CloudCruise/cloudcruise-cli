@@ -12,7 +12,7 @@ const INVOICE = "6f1d2c3a-0b4e-4c5d-9e8f-1a2b3c4d5e6f"
 const OTHER_WORKSPACE = "0d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a"
 const DONE = "2026-11-09T12:00:00Z"
 // Reads every 20 ms, waits at most 400 ms: holds take milliseconds, not minutes.
-const TIMING = { delaysMs: [20], capMs: () => 400 }
+const TIMING = { delaysMs: [20], capMs: () => 400, pausedReadMs: 100 }
 
 let api: FakeApi
 let mcp: McpHttpServer
@@ -532,4 +532,23 @@ test("a run that leaves paused after an unpause goes back to keep observing", as
   assert.match(String(second.statusMessage), /Was paused, now start/)
   assert.equal(second.holds, undefined)
   assert.match(String(second.next), /keep going until done is true/)
+})
+
+test("a runs.list_paused read that stalls past its limit still ends the turn without the reason", async () => {
+  api.pausedDelayMs = 1000
+  try {
+    const started = Date.now()
+    const { out } = await observePaused(
+      pausedList({
+        workflows: { [WF_KEY]: { paused_at: PAUSED_AT, reason: "Paused by hand", source: "manual" } },
+        heldWorkflows: { [WF_KEY]: ["$RUN"] }
+      })
+    )
+    assert.ok(Date.now() - started < 800, "observe gives up on the slow read")
+    assert.equal(out.holds, undefined)
+    assert.match(String(out.statusMessage), /held by a pause, and the reason isn't available/)
+    assert.match(String(out.next), /end your turn/)
+  } finally {
+    api.pausedDelayMs = 0
+  }
 })

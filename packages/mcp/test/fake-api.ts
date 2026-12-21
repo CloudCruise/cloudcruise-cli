@@ -174,6 +174,8 @@ export interface FakeApi {
   startDelayMs: number
   /** What GET /runs/paused (runs.list_paused) answers: a body, or a status to fail with. */
   paused: Record<string, unknown> | number
+  /** How long GET /runs/paused takes to answer. */
+  pausedDelayMs: number
 }
 
 export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPEC, "utf8"))): FakeApi {
@@ -192,6 +194,7 @@ export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPE
     refuseNext: (id, status, code) => void refusals.set(id, [status, code]),
     replyTo: (id, action, body) => void replies.set(`${action} ${id}`, body),
     startDelayMs: 0,
+    pausedDelayMs: 0,
     paused: { pausedWorkflows: {}, pausedCredentials: {}, heldRuns: { total: 0, unattributed: 0, workflows: {}, credentials: {} } }
   }
   api.server = createServer(async (req, res) => {
@@ -244,6 +247,7 @@ export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPE
       return send(400, { statusCode: 400, message: "Workspace ID is required. Please add it in the request header 'x-workspace-id'." })
     }
     if (route === "GET /runs/paused") {
+      if (api.pausedDelayMs) await new Promise((resolve) => setTimeout(resolve, api.pausedDelayMs))
       if (typeof api.paused === "number") return send(api.paused, { statusCode: api.paused, message: "Forbidden" })
       return send(200, api.paused)
     }
