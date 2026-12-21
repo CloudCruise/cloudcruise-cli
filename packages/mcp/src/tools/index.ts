@@ -30,7 +30,8 @@ export const INSTRUCTIONS = `CloudCruise automates websites with workflows. run 
 
 Neither you nor the user is notified when a run or builder turn finishes. You only learn of it by calling observe. So:
 - After run or build, call observe with the handle, then keep calling it with the after value from each result until done is true. Do this in the same turn, before you reply. Each call waits for a change, so calling again at once is right.
-- Never end your turn while done is false, and never tell the user you will check back, follow up or let them know later: nothing will bring you back.
+- Don't end your turn while done is false unless observe's next tells you to, and never tell the user you will check back, follow up or let them know later: nothing will bring you back.
+- A paused run (status execution.paused) waits on a person: a paused workflow, a paused vault credential, or a closed run window. Observe returns holds with the reason; tell the user, offer to unpause as its next says, and end your turn.
 - A one-line progress note to the user between observe calls is fine; then call observe again.
 - If the user interrupts with a question, answer it, then call observe again with the last handle and after.
 - When observe returns a question, follow its next. Fields marked enter_in_dashboard (passwords, MFA codes) are typed by the user in the CloudCruise dashboard, never sent by you: tell the user, then keep observing; done stays false until they do. Other fields need the user's answer: relay the question and end your turn, then answer with build and observe again.`

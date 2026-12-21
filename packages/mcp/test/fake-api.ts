@@ -136,6 +136,7 @@ export interface RunRead {
   status?: string
   session_retries?: number
   finalized_at?: string | null
+  workflow_id?: string
   data?: unknown
   errors?: { message: string; error_code: string | null }[]
 }
@@ -171,6 +172,8 @@ export interface FakeApi {
   replyTo(id: string, action: "message" | "respond", body: Record<string, unknown>): void
   /** How long a builder start takes. */
   startDelayMs: number
+  /** What GET /runs/paused (runs.list_paused) answers: a body, or a status to fail with. */
+  paused: Record<string, unknown> | number
 }
 
 export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPEC, "utf8"))): FakeApi {
@@ -188,7 +191,8 @@ export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPE
     clearConversation: (id, successor) => void cleared.set(id, successor),
     refuseNext: (id, status, code) => void refusals.set(id, [status, code]),
     replyTo: (id, action, body) => void replies.set(`${action} ${id}`, body),
-    startDelayMs: 0
+    startDelayMs: 0,
+    paused: { pausedWorkflows: {}, pausedCredentials: {}, heldRuns: { total: 0, unattributed: 0, workflows: {}, credentials: {} } }
   }
   api.server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://fake")
@@ -236,7 +240,12 @@ export function createFakeApi(spec: unknown = JSON.parse(readFileSync(LAUNCH_SPE
       return run ? send(200, run) : send(404, { statusCode: 404, message: "Run not found" })
     }
     if (!workspaceId) {
+      if (route === "GET /runs/paused") return send(403, { statusCode: 403, message: "Workspace ID required" })
       return send(400, { statusCode: 400, message: "Workspace ID is required. Please add it in the request header 'x-workspace-id'." })
+    }
+    if (route === "GET /runs/paused") {
+      if (typeof api.paused === "number") return send(api.paused, { statusCode: api.paused, message: "Forbidden" })
+      return send(200, api.paused)
     }
     if (route === "GET /vault/summaries") {
       return send(200, VAULT_SUMMARIES)
