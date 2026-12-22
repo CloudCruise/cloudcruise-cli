@@ -251,7 +251,19 @@ Every node has:
 
 **IMPORTANT:** The `id` field must be a valid UUID (e.g., `"f47ac10b-58cc-4372-a567-0e02b2c3d479"`). Do not use natural language IDs like `"click-submit-button"`. Generate a new UUID v4 for every node (`uuidgen`, `crypto.randomUUID()`); never reuse the example.
 
-Optional base fields: `description`
+Optional base fields: `description`, `emit`
+
+## Sending data during a run (`emit`)
+
+Set `emit` next to `parameters` to send an `execution.emit` event to webhooks and the SDK (SSE) as soon as the node finishes, while the run continues. Use it only when the user wants data before the run ends.
+
+```json
+"emit": { "data": { "orders": "{{context.orders}}" } }
+```
+
+- `data` is an object. A value that is a single template keeps its type; a variable that does not exist becomes `null`.
+- Put `emit` on the node that produces the data. Inside a loop it sends one event per iteration.
+- START, END and COMPONENT_CALL nodes do not send it. `context.component_inputs` is not available.
 
 ## Node Types
 
