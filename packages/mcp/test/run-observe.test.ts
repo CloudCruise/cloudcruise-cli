@@ -598,7 +598,7 @@ test("a run waiting on an MFA code names the step and never steers the agent to 
     expires_at: INTERACTION_WAIT.expires_at,
     step: "Enter verification code"
   })
-  assert.match(String(out.statusMessage), /enter data at step "Enter verification code", such as a verification code/)
+  assert.match(String(out.statusMessage), /enter data at step "Enter verification code"\./)
   assert.match(String(out.next), /don't answer it yourself\. Then end your turn/)
   assert.doesNotMatch(String(out.next), /submit_user_interaction|call_write/)
 })
@@ -662,6 +662,6 @@ test("on /openai/mcp a waiting run gets the same dashboard next", async () => {
 
 test("INSTRUCTIONS tell the agent a running run can wait on a person", async () => {
   const { INSTRUCTIONS } = await import("../dist/tools/index.js")
-  assert.match(INSTRUCTIONS, /A running run can also wait on a person: a recovery decision, or data such as an MFA code/)
+  assert.match(INSTRUCTIONS, /A running run can also wait on a person: a recovery decision, or data the workflow asks a person for/)
   assert.match(INSTRUCTIONS, /never answer it yourself/)
 })

@@ -91,7 +91,7 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
     {
       title: "Follow a run or builder turn",
       description:
-        `Follow a run started with run, or a builder turn started with build. Without after, returns the current state at once. With after (pass the after value from the last result), waits until something changes, then returns what changed. Keep calling with the same handle and the latest after until done is true, before you reply: nothing notifies you or the user when it finishes. done stays false while the builder waits on a secret the user types in the dashboard. A paused run stays done false but returns holds, why it is held, and a next that ends your turn: follow it. So does a run that waits on a person, a recovery decision or data such as an MFA code: it returns waiting. A run's result carries its run_id; a builder turn's carries the conversation_id, and the workflow_id once the builder has saved the workflow. links holds their pages in the CloudCruise dashboard, to hand the user. ${STOP} ${END}`,
+        `Follow a run started with run, or a builder turn started with build. Without after, returns the current state at once. With after (pass the after value from the last result), waits until something changes, then returns what changed. Keep calling with the same handle and the latest after until done is true, before you reply: nothing notifies you or the user when it finishes. done stays false while the builder waits on a secret the user types in the dashboard. A paused run stays done false but returns holds, why it is held, and a next that ends your turn: follow it. So does a run that waits on a person, a recovery decision or data the workflow asks a person for: it returns waiting. A run's result carries its run_id; a builder turn's carries the conversation_id, and the workflow_id once the builder has saved the workflow. links holds their pages in the CloudCruise dashboard, to hand the user. ${STOP} ${END}`,
       inputSchema: z.object({
         handle: z.string().describe("The handle run or build returned"),
         after: z.string().optional().describe("The after value from the last result"),
@@ -334,7 +334,7 @@ function waitingMessage(waiting: Waiting): string {
     waiting.kind === "decision"
       ? "a person to answer the recovery agent's question"
       : waiting.kind === "interaction"
-        ? `a person to enter data${waiting.interaction?.step ? ` at step "${waiting.interaction.step}"` : ""}, such as a verification code`
+        ? `a person to enter data${waiting.interaction?.step ? ` at step "${waiting.interaction.step}"` : ""}`
         : "a person"
   const until = waiting.expires_at ? ` If no one answers by ${waiting.expires_at}, the wait ends on its own.` : ""
   return `It is waiting for ${what}.${until}`
