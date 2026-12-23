@@ -137,6 +137,7 @@ export interface RunRead {
   session_retries?: number
   finalized_at?: string | null
   workflow_id?: string
+  waiting_for?: Record<string, unknown> | null
   data?: unknown
   errors?: { message: string; error_code: string | null }[]
 }
