@@ -1,9 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
 ### Added
 
+- `vault site-settings` manages domain settings, the defaults every vault entry on a domain inherits: `list` (`GET /vault/site-settings`), `update --domain <domain>` (`PATCH /vault/site-settings`), `entries --domain <domain>` (`GET /vault/site-settings/entries`), `apply-defaults --domain <domain>` (`PATCH /vault/site-settings/entries`), `overrides --user-id <id>` (`GET /vault/site-settings/overrides`) and `reset-overrides --user-id <id> --key <setting>` (`PATCH /vault/site-settings/overrides`). `update` takes one flag per setting and sends only those you pass; `--clear <setting>` (repeatable) sends an explicit `null` to remove a domain's default. `apply-defaults` takes `--entry-id` (repeatable) and resets every entry on the domain without it.
+- `vault create` and `vault update` take `--pin <setting>` (repeatable) together with `--file` or `--stdin`, merged into the payload as `pinned_settings` next to the setting's value (a pin for a setting the payload gives no value for is a usage error): the setting is stored on the entry as its own value even when it equals the domain's, so a later change to the domain default does not reach it. A value equal to the domain's otherwise stays inherited.
+- MCP `/openai/mcp` directory endpoint with 10 direct tools (`whoami`, `list_workflows`, `get_workflow`, `run`, `observe`, `stop_run`, `list_runs`, `get_run`, `build`, `list_vault_entries`), explicit `outputSchema` on shared tools, and OpenAI apps domain verification.
+- MCP `build`, `run`, and `observe` return `links` with CloudCruise dashboard URLs; `build` accepts `credential: { permissioned_user_id, domain }` on start to bind a vault login up front.
+- MCP server `instructions` and `observe` turn-keeping guidance (including holding through dashboard-only secret prompts, and stopping on `execution.paused` runs with `holds` details and unpause guidance).
+- MCP `observe` stops when a run waits on a person: a recovery decision, or data to enter at a User Interaction step. It returns `waiting` (`kind`, `question`, `since`, `expires_at`, and `step` for an interaction) with the run's dashboard link, and tells the agent to relay the question and end its turn until the user has answered. Needs a backend that returns `waiting_for` on run detail; against an older one `observe` is unchanged.
 - `run answer-decision --approve` accepts the proposed recovery on a Recovery Approval card, sending `approval: "accepted"`. Reject one with `--directive fail`; `--approve` with `--directive` is refused. `run decision` shows `approval` (`action`, `source`, `evidence`) when the pending decision is a Recovery Approval card.
 - MCP `build` takes `action`: `send` (the default), `interrupt` to stop the running turn, or `end` to close the conversation and its browser. Interrupt and end never act on a cleared conversation's successor; they name it and change nothing. `build` and `observe` now point at these actions instead of `call` with `builder.interrupt` or `builder.end`, which plugin directory scanners flagged as operations the tool runs without exposing them.
 - Strata `call` takes `writeOnly`, which refuses a read-only operation without sending it (`CallError` kind `read_only`).
@@ -16,9 +22,14 @@
 - MCP `call` is now two tools: `call_read` (read-only, not destructive) runs only operations whose `readOnlyHint` is true, and `call_write` (destructive) runs only the rest. Each refuses the other's operations without sending them. `search` results name the tool in `tool`. The Anthropic connector review rejects one tool that both reads and writes.
 - `cloudcruise login` no longer runs its own MFA step-up. MFA users enter their code on the CloudCruise sign-in page, which gets the login an `aal2` token. Login no longer calls GoTrue's `/factors` routes or `GET /user`. If the token has not passed MFA and the API answers `MFA_REQUIRED`, login stops with a message that says so and saves nothing. Needs an API that answers `MFA_REQUIRED`; against an older one an MFA user's login saves a token that can't reach workspace data.
 - `--mfa-code` is deprecated and ignored; passing it prints a notice. It will be removed in a future major version.
+- Strata `SearchIndex` switched to field-weighted BM25F so operations with large parameter/body schemas keep top ranking in `search`.
+- MCP `build` refuses `responses` keys that are not a field's `name` (such as `variableName`) and echoes `answers` and `unanswered`; `observe` includes `answer_key` on each answerable field.
+- MCP tools set explicit `annotations.title`, `readOnlyHint`, `destructiveHint`, and `openWorldHint`; directory plugin packages ship only the hosted MCP server.
+- The `cloudcruise` skill documents `workflows export`/`import`, `vault site-settings` (including `max_concurrency: -1` and `"0 seconds"` expiry overrides on entries), and testing feature branches without creating extra branches.
 
 ### Removed
 
+- `cloudcruise snapshot suggest` and `cloudcruise snapshot test` (along with local `fontoxpath` and `linkedom` dependencies); `cloudcruise snapshot fetch` stays intact.
 - `--anon-key`, `CLOUDCRUISE_OAUTH_ANON_KEY` and the bundled Supabase anon keys. Only the step-up used them. Login drops a stored `anonKey` from the profile.
 
 ### Fixed
@@ -45,14 +56,6 @@
 - `run paused` reports the runs each pause holds: every workflow and credential gets `held_runs`, and the top-level `held_runs` gives `total` (each waiting run counted once) and `unattributed` (runs no listed pause holds any more). `--runs` adds `held_session_ids`, most recently paused first, at most 50 per pause. Needs a backend that returns `heldRuns` from `GET /runs/paused`; against an older one the output is unchanged.
 - `run list --credential <id>` filters by vault credential, taking a `permissioned_user_id` or the `credential_id` that `run paused` prints, so `run list --status execution.paused --credential <credential_id> --since 30d` lists the runs a paused credential holds.
 - `run unpause --workflow <id> --credential <credential_id>` (both repeatable) unpauses them so their held runs resume, and `run unpause --all` unpauses everything in the workspace. They call `POST /runs/unpause` and `POST /runs/unpause-all`.
-
-- `vault site-settings` manages domain settings, the defaults every vault entry on a domain inherits: `list` (`GET /vault/site-settings`), `update --domain <domain>` (`PATCH /vault/site-settings`), `entries --domain <domain>` (`GET /vault/site-settings/entries`), `apply-defaults --domain <domain>` (`PATCH /vault/site-settings/entries`), `overrides --user-id <id>` (`GET /vault/site-settings/overrides`) and `reset-overrides --user-id <id> --key <setting>` (`PATCH /vault/site-settings/overrides`). `update` takes one flag per setting and sends only those you pass; `--clear <setting>` (repeatable) sends an explicit `null` to remove a domain's default. `apply-defaults` takes `--entry-id` (repeatable) and resets every entry on the domain without it.
-
-- `vault create` and `vault update` take `--pin <setting>` (repeatable) together with `--file` or `--stdin`, merged into the payload as `pinned_settings` next to the setting's value (a pin for a setting the payload gives no value for is a usage error): the setting is stored on the entry as its own value even when it equals the domain's, so a later change to the domain default does not reach it. A value equal to the domain's otherwise stays inherited. Settings are the `vault site-settings` keys;
-
-### Changed
-
-- The `cloudcruise` skill documents `vault site-settings` and that on an entry `max_concurrency: -1` or a zero interval (`"0 seconds"`) for the two expiry fields turns the limit off although the domain sets a value, while `null` inherits.
 
 ### Fixed
 
