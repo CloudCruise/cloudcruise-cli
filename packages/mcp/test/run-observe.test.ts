@@ -552,3 +552,116 @@ test("a runs.list_paused read that stalls past its limit still ends the turn wit
     api.pausedDelayMs = 0
   }
 })
+
+// A run can wait on a person while it executes: observe relays it and ends the turn.
+const DECISION_WAIT = {
+  kind: "decision",
+  since: "2026-12-21T15:50:00.000Z",
+  expires_at: "2026-12-21T16:00:00.000Z",
+  question: "Which patient record should the run open: the top row or the bottom row?",
+  decision: { decision_id: "dec-1", context: "Two matching patients", fields: [], free_text: true }
+}
+const INTERACTION_WAIT = {
+  kind: "interaction",
+  since: "2026-12-21T15:00:00.000Z",
+  expires_at: "2026-12-21T15:03:00.000Z",
+  question: "Enter the 6-digit code from your authenticator app",
+  interaction: { node_id: "node-mfa", step: "Enter verification code", fields: { type: "object" } }
+}
+
+const waitKey = (wait: { kind: string; since: string }) => `${wait.kind}-${Date.parse(wait.since).toString(36)}`
+
+test("a run waiting on a recovery decision relays the question with the run link and ends the turn", async () => {
+  const { id, handle } = scripted([{ status: "execution.start", waiting_for: DECISION_WAIT }])
+  const out = (await tool("observe", { handle })).structuredContent!
+  assert.equal(out.done, false)
+  assert.equal(out.after, `r0.start.w${waitKey(DECISION_WAIT)}`)
+  assert.deepEqual(out.waiting, {
+    kind: "decision",
+    question: DECISION_WAIT.question,
+    since: DECISION_WAIT.since,
+    expires_at: DECISION_WAIT.expires_at
+  })
+  assert.match(String(out.statusMessage), /waiting for a person to answer the recovery agent's question\. If no one answers by 2026-12-21T16:00:00.000Z/)
+  assert.match(String(out.next), new RegExp(`answer it on the run's page in the CloudCruise dashboard, https://app\\.example\\.test/runs\\?sessionId=${id}; don't answer it yourself\\. Then end your turn\\.`))
+  assert.doesNotMatch(String(out.next), /keep going until done is true/)
+})
+
+test("a run waiting on an MFA code names the step and never steers the agent to send the code", async () => {
+  const { handle } = scripted([{ status: "execution.start", waiting_for: INTERACTION_WAIT }])
+  const out = (await tool("observe", { handle })).structuredContent!
+  assert.equal(out.after, `r0.start.w${waitKey(INTERACTION_WAIT)}`)
+  assert.deepEqual(out.waiting, {
+    kind: "interaction",
+    question: INTERACTION_WAIT.question,
+    since: INTERACTION_WAIT.since,
+    expires_at: INTERACTION_WAIT.expires_at,
+    step: "Enter verification code"
+  })
+  assert.match(String(out.statusMessage), /enter data at step "Enter verification code"\./)
+  assert.match(String(out.next), /don't answer it yourself\. Then end your turn/)
+  assert.doesNotMatch(String(out.next), /submit_user_interaction|call_write/)
+})
+
+test("observe wakes when a wait starts and when it ends, then goes back to keep observing", async () => {
+  const { handle } = scripted([
+    { status: "execution.start" },
+    { status: "execution.start", waiting_for: INTERACTION_WAIT },
+    { status: "execution.start" }
+  ])
+  const first = (await tool("observe", { handle })).structuredContent!
+  assert.equal(first.after, "r0.start")
+  const second = (await tool("observe", { handle, after: first.after })).structuredContent!
+  assert.equal(second.after, `r0.start.w${waitKey(INTERACTION_WAIT)}`)
+  assert.equal((second.waiting as { kind: string }).kind, "interaction")
+  const third = (await tool("observe", { handle, after: second.after })).structuredContent!
+  assert.equal(third.after, "r0.start")
+  assert.equal(third.waiting, undefined)
+  assert.match(String(third.statusMessage), /The wait on a person ended; now start/)
+  assert.match(String(third.next), /keep going until done is true/)
+})
+
+test("a second wait of the same kind wakes observe with the new question", async () => {
+  const NEXT_WAIT = { ...INTERACTION_WAIT, since: "2026-12-21T15:02:00.000Z", expires_at: "2026-12-21T15:05:00.000Z", question: "Enter the code sent to your email", interaction: { ...INTERACTION_WAIT.interaction, node_id: "node-email", step: "Enter email code" } }
+  const { handle } = scripted([
+    { status: "execution.start", waiting_for: INTERACTION_WAIT },
+    { status: "execution.start", waiting_for: NEXT_WAIT }
+  ])
+  const first = (await tool("observe", { handle })).structuredContent!
+  const started = Date.now()
+  const second = (await tool("observe", { handle, after: first.after })).structuredContent!
+  assert.ok(Date.now() - started < 800, "returns at once instead of holding until the cap")
+  assert.notEqual(second.after, first.after)
+  assert.equal(second.after, `r0.start.w${waitKey(NEXT_WAIT)}`)
+  assert.equal((second.waiting as { question: string }).question, "Enter the code sent to your email")
+  assert.match(String(second.statusMessage), /The earlier wait on a person ended and a new one started; now start/)
+  assert.match(String(second.next), /Then end your turn/)
+})
+
+test("a waiting run that finishes reports done with no waiting", async () => {
+  const { handle } = scripted([{ status: "execution.success", finalized_at: DONE, waiting_for: DECISION_WAIT, data: { ok: true } }])
+  const out = (await tool("observe", { handle })).structuredContent!
+  assert.equal(out.done, true)
+  assert.equal(out.waiting, undefined)
+  assert.equal(out.after, "r0.success")
+})
+
+test("an after from before waiting existed still reads, and a still-waiting run holds until the cap", async () => {
+  const { handle } = scripted([{ status: "execution.start", waiting_for: DECISION_WAIT }])
+  const out = (await tool("observe", { handle, after: "r0.start.wdecision" })).structuredContent!
+  assert.equal(out.history_reset, undefined)
+  assert.match(String(out.statusMessage), /No change since your last call; still start/)
+  assert.match(String(out.next), /end your turn/)
+})
+
+test("on /openai/mcp a waiting run gets the same dashboard next", async () => {
+  const { handle } = scripted([{ status: "execution.start", waiting_for: INTERACTION_WAIT }])
+  const out = (await tool("observe", { handle }, mcpUrl.replace(/\/mcp$/, "/openai/mcp"))).structuredContent!
+  assert.match(String(out.next), /on the run's page in the CloudCruise dashboard/)
+})
+
+test("INSTRUCTIONS tell the agent a running run can wait on a person", async () => {
+  const { INSTRUCTIONS } = await import("../dist/tools/index.js")
+  assert.match(INSTRUCTIONS, /A running run can also wait on a person: a recovery decision, or data the workflow asks a person for/)
+  assert.match(INSTRUCTIONS, /never answer it yourself/)
+})
