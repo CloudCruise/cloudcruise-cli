@@ -63,15 +63,27 @@ interface Run {
   workflow_id?: string | null
   data?: unknown
   errors?: { message?: string; error_code?: string | null }[]
+  /** What the executing run waits on a person for; absent from APIs that predate it. */
+  waiting_for?: Waiting | null
 }
 
-/** What the caller last saw: the v1 cursor `r<retries>.<status>`. */
+interface Waiting {
+  kind: string
+  since?: string | null
+  expires_at?: string | null
+  question?: string | null
+  interaction?: { step?: string | null } | null
+}
+
+/** What the caller last saw: the v1 cursor `r<retries>.<status>`, plus `.w<kind>` while the run waits on a person. */
 interface Cursor {
   retries: number
   status: string
+  waiting?: string
 }
 
-const CURSOR = /^r(\d+)\.([a-z_]+)$/
+// The wait part is <kind>-<start time in base-36 ms>, so a second wait of the same kind is a change.
+const CURSOR = /^r(\d+)\.([a-z_]+)(?:\.w([a-z_]+(?:-[0-9a-z]+)?))?$/
 
 export function registerObserve(server: McpServer, tool: ToolContext, timing: ObserveTiming = OBSERVE_TIMING): void {
   server.registerTool(
@@ -79,7 +91,7 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
     {
       title: "Follow a run or builder turn",
       description:
-        `Follow a run started with run, or a builder turn started with build. Without after, returns the current state at once. With after (pass the after value from the last result), waits until something changes, then returns what changed. Keep calling with the same handle and the latest after until done is true, before you reply: nothing notifies you or the user when it finishes. done stays false while the builder waits on a secret the user types in the dashboard. A paused run stays done false but returns holds, why it is held, and a next that ends your turn: follow it. A run's result carries its run_id; a builder turn's carries the conversation_id, and the workflow_id once the builder has saved the workflow. links holds their pages in the CloudCruise dashboard, to hand the user. ${STOP} ${END}`,
+        `Follow a run started with run, or a builder turn started with build. Without after, returns the current state at once. With after (pass the after value from the last result), waits until something changes, then returns what changed. Keep calling with the same handle and the latest after until done is true, before you reply: nothing notifies you or the user when it finishes. done stays false while the builder waits on a secret the user types in the dashboard. A paused run stays done false but returns holds, why it is held, and a next that ends your turn: follow it. So does a run that waits on a person, a recovery decision or data the workflow asks a person for: it returns waiting. A run's result carries its run_id; a builder turn's carries the conversation_id, and the workflow_id once the builder has saved the workflow. links holds their pages in the CloudCruise dashboard, to hand the user. ${STOP} ${END}`,
       inputSchema: z.object({
         handle: z.string().describe("The handle run or build returned"),
         after: z.string().optional().describe("The after value from the last result"),
@@ -115,6 +127,15 @@ export function registerObserve(server: McpServer, tool: ToolContext, timing: Ob
           .object({
             prompt: z.string().nullable(),
             fields: z.array(z.record(z.string(), z.unknown()))
+          })
+          .optional(),
+        waiting: z
+          .object({
+            kind: z.string(),
+            question: z.string().nullable(),
+            since: z.string().nullable(),
+            expires_at: z.string().nullable(),
+            step: z.string().nullable().optional()
           })
           .optional(),
         holds: z
@@ -187,6 +208,18 @@ async function observeRun(
     if (run.status !== "execution.success") {
       out.errors = (run.errors ?? []).map((e) => ({ message: e.message ?? null, code: e.error_code ?? null }))
     }
+  } else if (run.waiting_for) {
+    // A run that waits on a person mid-execution moves only when they answer, in the dashboard.
+    const waiting = run.waiting_for
+    out.waiting = {
+      kind: waiting.kind,
+      question: waiting.question ?? null,
+      since: waiting.since ?? null,
+      expires_at: waiting.expires_at ?? null,
+      ...(waiting.kind === "interaction" ? { step: waiting.interaction?.step ?? null } : {})
+    }
+    out.statusMessage = `${out.statusMessage} ${waitingMessage(waiting)}`
+    out.next = waitingNext(waiting, (out.links as { run?: string } | undefined)?.run)
   } else if (state(run.status) === "paused") {
     // A paused run moves only when a person lifts the pause or its run window opens:
     // say why, and hand the choice to the user instead of polling.
@@ -294,6 +327,25 @@ function holdsMessage(holds: Hold[]): string {
       return `It is held because vault credential ${hold.credential_id} is paused${why}.`
     })
     .join(" ")
+}
+
+function waitingMessage(waiting: Waiting): string {
+  const what =
+    waiting.kind === "decision"
+      ? "a person to answer the recovery agent's question"
+      : waiting.kind === "interaction"
+        ? `a person to enter data${waiting.interaction?.step ? ` at step "${waiting.interaction.step}"` : ""}`
+        : "a person"
+  const until = waiting.expires_at ? ` If no one answers by ${waiting.expires_at}, the wait ends on its own.` : ""
+  return `It is waiting for ${what}.${until}`
+}
+
+// Ends the agent's turn: the person answers in the dashboard, never through the model,
+// since an interaction can ask for an MFA code.
+function waitingNext(waiting: Waiting, runLink: string | undefined): string {
+  const where = runLink ? `on the run's page in the CloudCruise dashboard, ${runLink}` : "on the run's page in the CloudCruise dashboard"
+  const ask = waiting.question ? " (waiting.question)" : ""
+  return `The run waits on the user and won't move until they answer. Tell the user what it asks${ask} and that they answer it ${where}; don't answer it yourself. Then end your turn. When the user says they've answered, call observe again with the same handle and this after.`
 }
 
 // Ends the agent's turn: nothing moves a paused run but a person or the clock.
@@ -456,8 +508,29 @@ function readRun(api: StrataClient, id: string, cursor: Cursor | undefined, wait
 }
 
 // A requeue between two reads shows as the retry count rising, even when both read `start`.
+// A wait on a person starting or ending is a change too.
 function changed(run: Run, cursor: Cursor): boolean {
-  return !!run.finalized_at || retries(run) !== cursor.retries || state(run.status) !== cursor.status
+  return (
+    !!run.finalized_at ||
+    retries(run) !== cursor.retries ||
+    state(run.status) !== cursor.status ||
+    !sameWait(run, cursor)
+  )
+}
+
+// The wait's kind plus when it started: two successive MFA steps differ by start time.
+function waitingKey(run: Run): string | undefined {
+  const waiting = run.finalized_at ? undefined : run.waiting_for
+  if (!waiting) return undefined
+  const started = waiting.since ? Date.parse(waiting.since) : Number.NaN
+  return Number.isFinite(started) ? `${waiting.kind}-${started.toString(36)}` : waiting.kind
+}
+
+// A cursor without a start time (a wait with no since) compares by kind alone.
+function sameWait(run: Run, cursor: Cursor): boolean {
+  const key = waitingKey(run)
+  if (!key || !cursor.waiting) return key === cursor.waiting
+  return cursor.waiting.includes("-") ? key === cursor.waiting : run.waiting_for?.kind === cursor.waiting
 }
 
 function statusMessage(run: Run, cursor: Cursor | undefined): string {
@@ -470,6 +543,9 @@ function statusMessage(run: Run, cursor: Cursor | undefined): string {
   else if (requeues > 0) {
     line = `Requeued ${requeues === 1 ? "once" : `${requeues} times`} since your last call: the run hit an error it can retry (attempt ${attempt}); now ${now}.`
   } else if (now !== cursor.status) line = `Was ${cursor.status}, now ${now}.`
+  else if (cursor.waiting && !waitingKey(run)) line = `The wait on a person ended; now ${now} (attempt ${attempt}).`
+  else if (!cursor.waiting && waitingKey(run)) line = `Currently ${now} (attempt ${attempt}).`
+  else if (!sameWait(run, cursor)) line = `The earlier wait on a person ended and a new one started; now ${now} (attempt ${attempt}).`
   else line = `No change since your last call; still ${now}.`
   if (now === "failed") line += " It may still be retried."
   return line
@@ -477,11 +553,13 @@ function statusMessage(run: Run, cursor: Cursor | undefined): string {
 
 function parseCursor(after: string): Cursor | undefined {
   const match = CURSOR.exec(after)
-  return match ? { retries: Number(match[1]), status: match[2] } : undefined
+  if (!match) return undefined
+  return { retries: Number(match[1]), status: match[2], ...(match[3] ? { waiting: match[3] } : {}) }
 }
 
 function formatCursor(run: Run): string {
-  return `r${retries(run)}.${state(run.status)}`
+  const key = waitingKey(run)
+  return `r${retries(run)}.${state(run.status)}${key ? `.w${key}` : ""}`
 }
 
 function retries(run: Run): number {
