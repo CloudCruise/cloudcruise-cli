@@ -155,8 +155,8 @@ cloudcruise snapshot fetch <session_id> <node_id> --image
 | `run interrupt <id>` | Stop a running session |
 | `run paused` | List paused workflows and credentials, workflows held by a closed run window, and how many runs each holds (`--runs` for their session IDs) |
 | `run unpause` | Unpause workflows (`--workflow`) or credentials (`--credential`), or everything (`--all`), so held runs resume |
-| `run decision <id>` | Show the decision the recovery agent is waiting on for a run (Decision Required): question, fields and options, `answer_by`, in the `agent.decision_requested` shape |
-| `run answer-decision <id>` | Answer a Decision Required question the recovery agent asked during a run (`--decision-id`, `--value <field=value>`, `--text`, `--directive`) |
+| `run decision <id>` | Show the decision the recovery agent is waiting on for a run (Decision Required): question, fields and options, `answer_by`, with `approval` on a Recovery Approval card, in the `agent.decision_requested` shape |
+| `run answer-decision <id>` | Answer a Decision Required question the recovery agent asked during a run (`--decision-id`, `--value <field=value>`, `--text`, `--directive`, `--approve` for a Recovery Approval card) |
 | `run respond <id>` | Submit user interaction data to a run waiting on a `USER_INTERACTION` node (`--data`, `--file`, `--stdin`) |
 | `run live-view <id>` | Get a fresh live-view connection (viewer URL + one-time auth token) for an active session |
 | `run errors <id>` | Error analytics (`--since`, `--limit`) |

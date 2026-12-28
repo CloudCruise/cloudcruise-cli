@@ -340,6 +340,17 @@ test("buildDecisionAnswerBody sends the decision id with values keyed by field i
   })
 })
 
+test("buildDecisionAnswerBody sends approval accepted for --approve, the body the API takes to approve a proposed recovery", () => {
+  assert.deepEqual(buildDecisionAnswerBody("dec_1", { approve: true }), {
+    decision_id: "dec_1",
+    approval: "accepted"
+  })
+})
+
+test("buildDecisionAnswerBody refuses --approve with --directive, because the API ignores an approval sent with a directive and rejecting is --directive fail alone", () => {
+  assert.throws(() => buildDecisionAnswerBody("dec_1", { approve: true, directive: "fail" }), /--approve cannot be combined/)
+})
+
 test("buildDecisionAnswerBody sends text and directive only when given", () => {
   assert.deepEqual(buildDecisionAnswerBody("dec_1", { text: "Use the newest" }), {
     decision_id: "dec_1",
@@ -356,7 +367,7 @@ test("buildDecisionAnswerBody sends text and directive only when given", () => {
 test("buildDecisionAnswerBody refuses an answer with no value, text or directive", () => {
   assert.throws(() => buildDecisionAnswerBody("dec_1", {}), {
     name: "UsageError",
-    message: /Provide at least one of --value, --text or --directive/
+    message: /Provide at least one of --value, --text, --directive or --approve/
   })
 })
 
