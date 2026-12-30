@@ -388,6 +388,11 @@ cloudcruise builder start --start-url "https://app.example.com" --open-builder \
   --vault-user-id "f47ac10b-58cc-4372-a567-0e02b2c3d479" --vault-domain "https://app.example.com" \
   --proxy country --proxy-value US
 
+# ── Repair a failed run ──
+cloudcruise builder repair-eligibility "<session_id>"    # tier SHOW|WARN|SUPPRESS, reason, default repair request
+cloudcruise builder repair "<session_id>" --open-builder # opens at the failing node and starts diagnosing at once
+cloudcruise builder repair "<session_id>" --error "<error_id>" --instructions "The login button moved"
+
 # ── Interact with the builder agent ──
 cloudcruise builder send "Click the login button"              # Returns immediately
 cloudcruise builder status                                     # Check status (hits /status)
@@ -426,6 +431,8 @@ cloudcruise builder end         # End the conversation and clean up
 ```
 
 **Credentials for builder sessions.** A workflow with a non-empty `vault_schema` needs its credential supplied, or login fails at the password step. Both `builder start` and `builder edit` take `--vault-user-id <permissioned_user_id>` + `--vault-domain <domain>` (both-or-neither) for a single credential; edit matches the domain to the workflow's `vault_schema` alias. For a multi-credential workflow, bind extra aliases via `builder edit --input '{"<alias>":"<permissioned_user_id>"}'`. `builder edit` also takes `--use-example-inputs` to pre-fill non-credential inputs from the workflow's `input_schema` examples (server-side).
+
+**Repairing a failed run.** `builder repair <session_id>` repairs the error that ended the run (the newest one the run didn't recover from); `--error <error_id>` picks another from `run get`. The browser reuses the run's inputs and credentials unless `--input` is passed. The builder starts diagnosing without a first message, so poll `builder status` right away. Run `builder repair-eligibility` first: `SUPPRESS` means the failing node changed since the run, and the failure may already be fixed.
 
 **Editing a branch or version.** `builder edit --workflow <workflow_id> --branch fix-login` edits that branch's latest version, and the session's saves go to that branch. `--version 2.1.0` (or a range) starts from that version instead. Without either, the default branch is edited. A protected branch rejects the builder's saves: create a branch first (`branches create`), edit it, then open a pull request.
 
