@@ -115,6 +115,39 @@ export function editCredentialFields(opts: {
   return fields
 }
 
+export type RepairOptions = {
+  error?: string
+  instructions?: string
+  input?: string
+  useLastBrowserState?: boolean
+}
+
+/** Body of a repair start. Without --error the API repairs the error that
+ * ended the run. */
+export function repairStartBody(
+  sessionId: string,
+  opts: RepairOptions
+): Record<string, unknown> {
+  const body: Record<string, unknown> = { sessionId }
+  if (opts.error) body.errorId = opts.error
+  if (opts.instructions) body.instructions = opts.instructions
+  if (opts.input) {
+    try {
+      body.inputVariables = JSON.parse(opts.input)
+    } catch (err) {
+      throw new UsageError(`Invalid --input JSON: ${(err as Error).message}`)
+    }
+  }
+  if (opts.useLastBrowserState) body.useLastBrowserState = true
+  return body
+}
+
+export function repairEligibilityPath(sessionId: string, errorId?: string): string {
+  const params = new URLSearchParams({ sessionId })
+  if (errorId) params.set("errorId", errorId)
+  return `${BASE}/session/repair-eligibility?${params}`
+}
+
 /** Max length of a version note (mirrors the DB CHECK on
  * workflow_versions.version_note). */
 export const MAX_VERSION_NOTE = 2048
@@ -674,6 +707,82 @@ Examples:
       }
     }
   )
+
+  // ── builder repair ─────────────────────────────────────────────
+  addAuthOptions(
+    builder
+      .command("repair <session_id>")
+      .description("Start a builder session that repairs a failed run")
+      .option(
+        "--error <id>",
+        "Run error to repair (an error_id from `run get`); defaults to the error that ended the run"
+      )
+      .option(
+        "--instructions <text>",
+        "First message to the builder; defaults to the repair request from `builder repair-eligibility`"
+      )
+      .option("--input <json>", "Input variables as JSON; defaults to the failed run's inputs and credentials")
+      .option(
+        "--use-last-browser-state",
+        "Start the browser with the state saved from the last run"
+      )
+      .option("--open-builder", "Open the builder in the default browser")
+  ).addHelpText(
+    "after",
+    `
+The builder opens at the failing node and starts diagnosing at once: poll
+\`builder status\` instead of sending a message first. Saves go to the
+workflow's branch; a protected branch needs a pull request.
+
+Examples:
+  $ cloudcruise builder repair <session_id>
+  $ cloudcruise builder repair <session_id> --error <error_id> --open-builder`
+  ).action(
+    async (
+      sessionId: string,
+      opts: RepairOptions & { openBuilder?: boolean } & AuthOptions
+    ) => {
+      try {
+        const auth = await resolveAuth(opts)
+        const client = new ApiClient(auth)
+        const result = await client.post<{
+          conversationId: string
+          [k: string]: unknown
+        }>(`${BASE}/session/from-failed-run`, repairStartBody(sessionId, opts))
+
+        echoSession(result.conversationId)
+        outputJson(result)
+
+        if (opts.openBuilder) {
+          const url = builderUrl(auth.appUrl, auth.baseUrl, result.conversationId)
+          openInBrowser(url)
+          progress(`Opened builder in default browser: ${url}`)
+        }
+      } catch (err: unknown) {
+        fail(err)
+      }
+    }
+  )
+
+  // ── builder repair-eligibility ─────────────────────────────────
+  addAuthOptions(
+    builder
+      .command("repair-eligibility <session_id>")
+      .description(
+        "Check whether a failed run is still worth repairing: tier (SHOW, WARN, SUPPRESS), reason and default repair request"
+      )
+      .option(
+        "--error <id>",
+        "Run error to check (an error_id from `run get`); defaults to the error that ended the run"
+      )
+  ).action(async (sessionId: string, opts: { error?: string } & AuthOptions) => {
+    try {
+      const client = new ApiClient(await resolveAuth(opts))
+      outputJson(await client.get(repairEligibilityPath(sessionId, opts.error)))
+    } catch (err: unknown) {
+      fail(err)
+    }
+  })
 
   // ── builder send ───────────────────────────────────────────────
   addConversationOption(addAuthOptions(

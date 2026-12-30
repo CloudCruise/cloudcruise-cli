@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `builder repair <session_id>` starts a builder session that repairs a failed run (`POST /workflow-builder/agent/session/from-failed-run`). It repairs the error that ended the run unless `--error <id>` names another, and takes `--instructions`, `--input`, `--use-last-browser-state` and `--open-builder`. The builder starts diagnosing at once. Without `--error` it needs an API that defaults the error.
+- `builder repair-eligibility <session_id> [--error <id>]` prints whether the run is still worth repairing: tier (`SHOW`, `WARN`, `SUPPRESS`), reason, signals and the default repair request (`GET /workflow-builder/agent/session/repair-eligibility`).
+
 ## 2.0.0
 
 ### Added

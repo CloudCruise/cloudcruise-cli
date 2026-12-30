@@ -9,7 +9,9 @@ import {
   parseTranscriptLimit,
   tailChat,
   buildArchiveOutput,
-  archiveFallbackHint
+  archiveFallbackHint,
+  repairStartBody,
+  repairEligibilityPath
 } from "../dist/src/commands/builder.js"
 import { UsageError } from "../dist/src/core/exit.js"
 import { ApiError } from "../dist/src/core/api-client.js"
@@ -329,4 +331,44 @@ test("archiveFallbackHint stays quiet for other API errors", () => {
 test("archiveFallbackHint stays quiet for non-API errors", () => {
   assert.equal(archiveFallbackHint(new Error("network down"), "1"), undefined)
   assert.equal(archiveFallbackHint(undefined, "1"), undefined)
+})
+
+test("repairStartBody sends only the run id when no flag is set, so the API repairs the error that ended the run", () => {
+  assert.deepEqual(repairStartBody("run-1", {}), { sessionId: "run-1" })
+})
+
+test("repairStartBody maps --error, --instructions, --input and --use-last-browser-state", () => {
+  assert.deepEqual(
+    repairStartBody("run-1", {
+      error: "err-1",
+      instructions: "The login button moved",
+      input: '{"member_id":"123"}',
+      useLastBrowserState: true
+    }),
+    {
+      sessionId: "run-1",
+      errorId: "err-1",
+      instructions: "The login button moved",
+      inputVariables: { member_id: "123" },
+      useLastBrowserState: true
+    }
+  )
+})
+
+test("repairEligibilityPath names only the run when no error is given", () => {
+  assert.equal(
+    repairEligibilityPath("run-1"),
+    "/workflow-builder/agent/session/repair-eligibility?sessionId=run-1"
+  )
+})
+
+test("repairEligibilityPath adds the error when one is given", () => {
+  assert.equal(
+    repairEligibilityPath("run-1", "err-1"),
+    "/workflow-builder/agent/session/repair-eligibility?sessionId=run-1&errorId=err-1"
+  )
+})
+
+test("repairStartBody rejects --input that is not JSON as a usage error", () => {
+  assert.throws(() => repairStartBody("run-1", { input: "{member_id:" }), UsageError)
 })
