@@ -613,7 +613,9 @@ When a `true`/`false` edge loops back to an earlier node (retry / while / pagina
 {"execution": "STATIC", "comparison_operator": "EQUAL", "comparison_value_1": "<<xpath://span[@data-testid='status']>>", "comparison_value_2": "Approved"}
 ```
 
-Variables work inside XPath: `<<xpath://tr[normalize-space()='{{context.inputs.name}}']>>`.
+Variables work inside XPath: `<<xpath://tr[normalize-space()='{{context.inputs.name}}']>>`. The XPath may span several lines.
+
+Saving a workflow returns `400` when a value looks like a wrapper but isn't exactly `<<xpath:...>>` (or is empty), when the wrapped XPath has a syntax error (XPaths with `{{...}}` variables skip this check), or when `comparison_value_1` of an `IS_NULL`/`IS_NOT_NULL` condition is a bare XPath (`//...`, `.//...`, `(//...`). Always wrap XPaths; a bare one is compared as a plain string. The syntax and bare XPath checks skip conditions that are unchanged from the workflow's current version.
 
 #### JSONata for complex conditions
 
