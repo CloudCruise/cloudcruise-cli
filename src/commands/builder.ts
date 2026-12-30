@@ -131,7 +131,7 @@ export function repairStartBody(
   const body: Record<string, unknown> = { sessionId }
   if (opts.error) body.errorId = opts.error
   if (opts.instructions) body.instructions = opts.instructions
-  if (opts.input) {
+  if (opts.input !== undefined) {
     try {
       body.inputVariables = JSON.parse(opts.input)
     } catch (err) {

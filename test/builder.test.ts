@@ -372,3 +372,9 @@ test("repairEligibilityPath adds the error when one is given", () => {
 test("repairStartBody rejects --input that is not JSON as a usage error", () => {
   assert.throws(() => repairStartBody("run-1", { input: "{member_id:" }), UsageError)
 })
+
+// An empty shell variable passed as --input "$VARS" must fail loudly rather than
+// silently repairing with the failed run's own inputs.
+test("repairStartBody rejects an empty --input as a usage error", () => {
+  assert.throws(() => repairStartBody("run-1", { input: "" }), UsageError)
+})
